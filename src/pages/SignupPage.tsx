@@ -1,0 +1,277 @@
+import { useState } from 'react';
+import { UploadCloud } from 'lucide-react';
+import { User } from '../types';
+import { Navbar } from '../components/Navbar';
+import { Footer } from '../components/Footer';
+import { PasswordInput } from '../components/PasswordInput';
+
+interface SignupPageProps {
+  user: User | null;
+  users: User[];
+  onNavigate: (path: string) => void;
+  onLogout: () => void;
+  onSignup: (payload: {
+    first: string;
+    last: string;
+    email: string;
+    phone: string;
+    license: string;
+    licenseExpiry?: string;
+    licenseFileName?: string;
+    licenseDataUrl?: string;
+    password: string;
+  }) => User;
+}
+
+export function SignupPage({
+  user,
+  users,
+  onNavigate,
+  onLogout,
+  onSignup,
+}: SignupPageProps) {
+  const [first, setFirst] = useState('');
+  const [last, setLast] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+  const [license, setLicense] = useState('');
+  const [licenseExpiry, setLicenseExpiry] = useState('');
+  const [licenseFileName, setLicenseFileName] = useState('');
+  const [licenseDataUrl, setLicenseDataUrl] = useState<string | undefined>(undefined);
+  const [pw, setPw] = useState('');
+  const [pw2, setPw2] = useState('');
+  const [agree, setAgree] = useState(false);
+  const [errors, setErrors] = useState<Record<string, string>>({});
+
+  const handleLicenseUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLicenseFileName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setLicenseDataUrl(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const em = email.trim();
+    const lic = license.trim().toUpperCase();
+    const nextErr: Record<string, string> = {
+      first: first.trim() ? '' : 'First name is required.',
+      last: last.trim() ? '' : 'Last name is required.',
+      email: /^\S+@\S+\.\S+$/.test(em)
+        ? users.some((u) => u.email.toLowerCase() === em.toLowerCase())
+          ? 'Email already registered.'
+          : ''
+        : 'Enter a valid email address.',
+      phone: /^[0-9+ -]{7,}$/.test(phone.trim()) ? '' : 'Enter a valid contact number.',
+      license: /^[A-Z0-9-]{6,20}$/.test(lic)
+        ? ''
+        : "Enter a valid LTO driver's license number (e.g. N01-23-000123).",
+      pw: pw.length >= 8 ? '' : 'Password must be at least 8 characters.',
+      pw2: pw2 === pw && pw2 ? '' : 'Passwords do not match.',
+      agree: agree ? '' : 'You must agree to the rental policies.',
+    };
+
+    setErrors(nextErr);
+    if (Object.values(nextErr).some(Boolean)) return;
+
+    onSignup({
+      first: first.trim(),
+      last: last.trim(),
+      email: em,
+      phone: phone.trim(),
+      license: lic,
+      licenseExpiry: licenseExpiry || undefined,
+      licenseFileName: licenseFileName || undefined,
+      licenseDataUrl,
+      password: pw,
+    });
+    onNavigate('/');
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <Navbar user={user} currentPath="/signup" onNavigate={onNavigate} onLogout={onLogout} />
+
+        <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-[#E2E5EC] bg-white p-6 sm:p-8">
+          <p className="text-xs font-semibold text-[#6B47E9]">Customer registration</p>
+          <h1 className="font-display mt-1 text-2xl font-extrabold">Create a VeloRent account</h1>
+          <p className="mt-1 text-sm text-[#5B606B]">
+            Sign up with your LTO driver&apos;s license details to reserve vehicles across Metro Manila.
+          </p>
+
+          <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-3.5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="s-first" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  First name
+                </label>
+                <input
+                  id="s-first"
+                  value={first}
+                  onChange={(e) => setFirst(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+                {errors.first && <p className="mt-1 text-xs text-[#B3261E]">{errors.first}</p>}
+              </div>
+              <div>
+                <label htmlFor="s-last" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Last name
+                </label>
+                <input
+                  id="s-last"
+                  value={last}
+                  onChange={(e) => setLast(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+                {errors.last && <p className="mt-1 text-xs text-[#B3261E]">{errors.last}</p>}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="s-email" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Email
+                </label>
+                <input
+                  id="s-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+                {errors.email && <p className="mt-1 text-xs text-[#B3261E]">{errors.email}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="s-phone" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Contact number
+                </label>
+                <input
+                  id="s-phone"
+                  type="tel"
+                  placeholder="0917 555 0123"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+                {errors.phone && <p className="mt-1 text-xs text-[#B3261E]">{errors.phone}</p>}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 space-y-3">
+              <p className="text-xs font-bold text-[#1C1F26]">Driver&apos;s license verification</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="s-lic" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    LTO License number
+                  </label>
+                  <input
+                    id="s-lic"
+                    placeholder="N01-23-000123"
+                    value={license}
+                    onChange={(e) => setLicense(e.target.value)}
+                    className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                  />
+                  {errors.license && <p className="mt-1 text-xs text-[#B3261E]">{errors.license}</p>}
+                </div>
+                <div>
+                  <label htmlFor="s-lic-exp" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Expiration date
+                  </label>
+                  <input
+                    id="s-lic-exp"
+                    type="date"
+                    value={licenseExpiry}
+                    onChange={(e) => setLicenseExpiry(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-[#C5C9D6] bg-white px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-2 font-medium text-[#4A4F5A]">
+                  <UploadCloud className="h-4 w-4 text-[#6B47E9]" />
+                  {licenseFileName
+                    ? `Uploaded: ${licenseFileName}`
+                    : "Upload scanned copy or photo of driver's license (optional)"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleLicenseUpload}
+                  className="sr-only"
+                />
+                <span className="font-semibold text-[#6B47E9]">Choose file</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="s-pw" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Password (min 8 chars)
+                </label>
+                <PasswordInput
+                  id="s-pw"
+                  value={pw}
+                  autoComplete="new-password"
+                  onChange={setPw}
+                />
+                {errors.pw && <p className="mt-1 text-xs text-[#B3261E]">{errors.pw}</p>}
+              </div>
+
+              <div>
+                <label htmlFor="s-pw2" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Confirm password
+                </label>
+                <PasswordInput
+                  id="s-pw2"
+                  value={pw2}
+                  autoComplete="new-password"
+                  onChange={setPw2}
+                />
+                {errors.pw2 && <p className="mt-1 text-xs text-[#B3261E]">{errors.pw2}</p>}
+              </div>
+            </div>
+
+            <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-[#4A4F5A]">
+              <input
+                type="checkbox"
+                checked={agree}
+                onChange={(e) => setAgree(e.target.checked)}
+                className="h-4 w-4 accent-[#6B47E9]"
+              />
+              <span>I agree to the VeloRent rental and license verification policies</span>
+            </label>
+            {errors.agree && <p className="text-xs text-[#B3261E]">{errors.agree}</p>}
+
+            <button
+              type="submit"
+              className="h-10 w-full rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+            >
+              Create account
+            </button>
+          </form>
+
+          <p className="mt-5 text-center text-sm text-[#5B606B]">
+            Already have an account?{' '}
+            <button
+              type="button"
+              onClick={() => onNavigate('/login')}
+              className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+            >
+              Log in
+            </button>
+          </p>
+        </div>
+      </div>
+      <Footer onNavigate={onNavigate} />
+    </div>
+  );
+}

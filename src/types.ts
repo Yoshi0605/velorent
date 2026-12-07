@@ -1,0 +1,114 @@
+export type UserRole = 'customer' | 'admin';
+
+export type TransmissionType = 'Automatic' | 'Manual';
+export type FuelType = 'Gasoline' | 'Diesel' | 'Electric' | 'Hybrid';
+export type VehicleCategory = 'Sedan' | 'SUV' | 'MPV' | 'Van' | 'Hatchback';
+export type AvailabilityStatus = 'Available' | 'Unavailable';
+
+export interface Vehicle {
+  id: number;
+  brand: string;
+  model: string;
+  year: number;
+  type: VehicleCategory;
+  color: string;
+  plateNumber: string;
+  seats: number;
+  trans: TransmissionType;
+  fuel: FuelType;
+  rate: number;
+  rating: number;
+  available: AvailabilityStatus;
+  hub: string;
+  description: string;
+  withDriverAvailable: boolean;
+  driverRate: number;
+  blocked: string[];
+  imageUrl?: string;
+}
+
+export interface User {
+  id: number;
+  first: string;
+  last: string;
+  email: string;
+  password: string;
+  phone: string;
+  license: string;
+  licenseExpiry?: string;
+  licenseFileName?: string;
+  licenseDataUrl?: string;
+  licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
+  dob?: string;
+  address?: string;
+  role: UserRole;
+  banned: boolean;
+  banReason?: string;
+  banRemarks?: string;
+  verified?: boolean;
+  registeredAt?: string;
+}
+
+export type ReservationStatus =
+  | 'Pending'
+  | 'Unconfirmed'
+  | 'Approved'
+  | 'Ongoing'
+  | 'Completed'
+  | 'Rejected'
+  | 'Cancelled';
+
+export interface Reservation {
+  id: number;
+  userId: number;
+  vehicleId: number;
+  start: string;
+  end: string;
+  pickupHub: string;
+  withDriver: boolean;
+  driverFeeTotal: number;
+  status: ReservationStatus;
+  total: number;
+  note: string;
+  adminNote?: string;
+  createdAt: string;
+}
+
+export type PaymentMethod = 'E-wallet' | 'Credit/Debit Card' | 'Bank transfer';
+export type PaymentStatus = 'Verified' | 'Pending' | 'Rejected';
+
+export interface Payment {
+  id: number;
+  resId: number;
+  userId: number;
+  method: PaymentMethod;
+  accountName?: string;
+  accountNumber?: string;
+  ref: string;
+  amount: number;
+  status: PaymentStatus;
+  proofName?: string;
+  proofDataUrl?: string;
+  submittedAt: string;
+}
+
+export interface Feedback {
+  id: number;
+  reservationId: number;
+  vehicleId: number;
+  userId: number;
+  userName: string;
+  rating: number;
+  driverRating?: number;
+  comment: string;
+  date: string;
+  withDriver: boolean;
+}
+
+export interface VeloRentDB {
+  vehicles: Vehicle[];
+  users: User[];
+  reservations: Reservation[];
+  payments: Payment[];
+  feedbacks: Feedback[];
+}

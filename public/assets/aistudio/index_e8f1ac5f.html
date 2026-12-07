@@ -1,0 +1,12 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>VeloRent – Browse vehicles</title><link rel="stylesheet" href="css/styles.css"></head>
+<body data-base=""><div class="wrap"><div id="hdr"></div><div id="banner"></div><h1>Browse vehicles</h1>
+<form id="f" class="block bar"><div><label for="q">Search brand or model</label><input id="q" type="search"></div><div><label for="sort">Sort</label><select id="sort"><option value="lo">Price: low to high</option><option value="hi">Price: high to low</option><option value="rt">Rating</option></select></div><button class="btn main" type="submit">Search</button></form>
+<div class="layout"><aside class="block"><h2>Filters</h2>
+<label for="f-brand">Brand</label><select id="f-brand"><option value="">All</option></select>
+<label for="f-model">Model</label><select id="f-model"><option value="">All</option></select>
+<label for="f-seats">Seating capacity</label><select id="f-seats"><option value="">All</option></select>
+<label for="f-trans">Transmission</label><select id="f-trans"><option value="">All</option></select>
+<label for="f-fuel">Fuel type</label><select id="f-fuel"><option value="">All</option></select>
+<label for="f-price">Max price per day (₱)</label><input id="f-price" type="number" min="0"></aside>
+<section><div id="grid" class="cards"></div><nav id="pg" class="pg" aria-label="Pages"></nav></section></div><div id="ftr"></div></div>
+<script src="js/data.js" defer></script><script src="js/auth.js" defer></script><script src="js/ui.js" defer></script><script src="js/browse.js" defer></script></body></html>

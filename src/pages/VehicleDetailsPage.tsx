@@ -1,0 +1,529 @@
+import { useMemo, useState } from 'react';
+import { ArrowLeft, Calendar, Star } from 'lucide-react';
+import { Feedback, Reservation, User, Vehicle } from '../types';
+import {
+  METRO_MANILA_HUBS,
+  countDays,
+  formatPeso,
+  getTodayISO,
+  getVehicleBlockedRanges,
+  hasDateConflict,
+  toISO,
+} from '../store/velorentStore';
+import { Navbar } from '../components/Navbar';
+import { Footer } from '../components/Footer';
+import { VehicleMedia } from '../components/VehicleMedia';
+
+interface VehicleDetailsPageProps {
+  vehicleId: number;
+  initialStart?: string;
+  initialEnd?: string;
+  initialDriver?: boolean;
+  vehicles: Vehicle[];
+  reservations: Reservation[];
+  feedbacks: Feedback[];
+  user: User | null;
+  onNavigate: (path: string) => void;
+  onLogout: () => void;
+  onCreateReservation: (payload: {
+    vehicleId: number;
+    start: string;
+    end: string;
+    pickupHub: string;
+    withDriver: boolean;
+    note: string;
+  }) => Reservation;
+}
+
+type GalleryAngle = 'Front' | 'Side' | 'Rear' | 'Interior';
+
+export function VehicleDetailsPage({
+  vehicleId,
+  initialStart = '',
+  initialEnd = '',
+  initialDriver = false,
+  vehicles,
+  reservations,
+  feedbacks,
+  user,
+  onNavigate,
+  onLogout,
+  onCreateReservation,
+}: VehicleDetailsPageProps) {
+  const today = getTodayISO();
+  const vehicle = vehicles.find((v) => v.id === vehicleId);
+
+  const [angle, setAngle] = useState<GalleryAngle>('Front');
+  const [start, setStart] = useState(initialStart);
+  const [end, setEnd] = useState(initialEnd);
+  const [pickupHub, setPickupHub] = useState(vehicle?.hub || METRO_MANILA_HUBS[0]);
+  const [withDriver, setWithDriver] = useState(
+    Boolean(initialDriver && vehicle?.withDriverAvailable),
+  );
+  const [note, setNote] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  const vehicleFeedbacks = useMemo(
+    () => feedbacks.filter((f) => f.vehicleId === vehicleId),
+    [feedbacks, vehicleId],
+  );
+
+  const blockedRanges = useMemo(() => {
+    if (!vehicle) return [];
+    return getVehicleBlockedRanges(vehicle, reservations);
+  }, [vehicle, reservations]);
+
+  const calendarDays = useMemo(() => {
+    const base = new Date();
+    return Array.from({ length: 35 }, (_, idx) => {
+      const dateObj = new Date(base.getFullYear(), base.getMonth(), base.getDate() + idx);
+      const iso = toISO(dateObj);
+      const isBooked = blockedRanges.some((q) => q.start <= iso && iso <= q.end);
+      return {
+        iso,
+        dayNum: dateObj.getDate(),
+        monthLabel: dateObj.toLocaleDateString('en-US', { month: 'short' }),
+        isBooked,
+      };
+    });
+  }, [blockedRanges]);
+
+  if (!vehicle) {
+    return (
+      <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <Navbar user={user} currentPath="/vehicle" onNavigate={onNavigate} onLogout={onLogout} />
+          <div className="mt-10 rounded-2xl border border-[#E2E5EC] bg-white p-10 text-center">
+            <h1 className="font-display text-xl font-bold">Vehicle not found</h1>
+            <p className="mt-2 text-sm text-[#5B606B]">
+              This listing may have been removed by its owner.
+            </p>
+            <button
+              type="button"
+              onClick={() => onNavigate('/')}
+              className="mt-5 inline-flex h-10 items-center rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white cursor-pointer"
+            >
+              Back to fleet catalog
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const days = countDays(start, end);
+  const baseTotal = days * vehicle.rate;
+  const driverTotal = withDriver && vehicle.withDriverAvailable ? days * vehicle.driverRate : 0;
+  const grandTotal = baseTotal + driverTotal;
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+
+    if (!user) {
+      setErrorMsg('Please log in or sign up to reserve a vehicle.');
+      return;
+    }
+    if (user.banned) {
+      setErrorMsg('Your account is currently restricted from making new reservations.');
+      return;
+    }
+    if (!start || !end) {
+      setErrorMsg('Please choose both pick-up and return dates.');
+      return;
+    }
+    if (start < today) {
+      setErrorMsg('Pick-up date cannot be in the past.');
+      return;
+    }
+    if (end < start) {
+      setErrorMsg('Return date must be on or after the pick-up date.');
+      return;
+    }
+    if (vehicle.available !== 'Available') {
+      setErrorMsg('This vehicle is currently marked unavailable by its owner.');
+      return;
+    }
+    if (hasDateConflict(vehicle, reservations, start, end)) {
+      setErrorMsg('Selected dates overlap with an existing reservation or blocked schedule.');
+      return;
+    }
+
+    const res = onCreateReservation({
+      vehicleId: vehicle.id,
+      start,
+      end,
+      pickupHub,
+      withDriver: withDriver && vehicle.withDriverAvailable,
+      note: note.trim(),
+    });
+
+    onNavigate(`/checkout/${res.id}`);
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <Navbar
+          user={user}
+          currentPath={`/vehicle/${vehicle.id}`}
+          onNavigate={onNavigate}
+          onLogout={onLogout}
+        />
+
+        <div className="mt-6">
+          <button
+            type="button"
+            onClick={() => onNavigate('/')}
+            className="inline-flex items-center gap-2 text-sm font-medium text-[#5B606B] hover:text-[#1C1F26] cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Back to vehicles</span>
+          </button>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-6 lg:grid-cols-[1.35fr_1fr] lg:items-start">
+          {/* Left column matching Wireframes Page 2 & 4 */}
+          <div className="space-y-6">
+            <div className="rounded-2xl border border-[#E2E5EC] bg-white p-5">
+              <div className="relative overflow-hidden rounded-xl border border-[#ECEDF2]">
+                <VehicleMedia
+                  src={vehicle.imageUrl}
+                  alt={`${vehicle.brand} ${vehicle.model} - ${angle} view`}
+                  brand={vehicle.brand}
+                  model={vehicle.model}
+                  type={vehicle.type}
+                  className="h-72 w-full sm:h-80"
+                />
+                <div className="border-t border-[#ECEDF2] bg-[#F8F9FB] px-4 py-2 text-xs text-[#5B606B]">
+                  Showing <strong className="text-[#1C1F26]">{angle}</strong> inspection view · Plate{' '}
+                  <span className="font-mono-num text-[#1C1F26]">{vehicle.plateNumber}</span>
+                </div>
+              </div>
+
+              {/* 4 Gallery Angle Tabs matching Wireframe Page 2 */}
+              <div className="mt-3 grid grid-cols-4 gap-2.5">
+                {(['Front', 'Side', 'Rear', 'Interior'] as GalleryAngle[]).map((tabAngle) => (
+                  <button
+                    key={tabAngle}
+                    type="button"
+                    onClick={() => setAngle(tabAngle)}
+                    className={`h-11 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                      angle === tabAngle
+                        ? 'border-[#6B47E9] bg-[#F5F2FF] text-[#6B47E9]'
+                        : 'border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F8F9FB]'
+                    }`}
+                  >
+                    {tabAngle}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h1 className="font-display text-2xl font-extrabold tracking-tight text-[#1C1F26] sm:text-3xl">
+                    {vehicle.brand} {vehicle.model} ({vehicle.year})
+                  </h1>
+                  <span
+                    className={`text-xs font-semibold ${
+                      vehicle.available === 'Available' ? 'text-[#1E6B34]' : 'text-[#B3261E]'
+                    }`}
+                  >
+                    {vehicle.available}
+                  </span>
+                </div>
+                <p className="mt-1.5 text-sm text-[#5B606B] tabular-nums">
+                  ★ {vehicle.rating.toFixed(1)} ({vehicleFeedbacks.length}{' '}
+                  {vehicleFeedbacks.length === 1 ? 'review' : 'reviews'}) · {vehicle.type} ·{' '}
+                  {vehicle.color}
+                </p>
+                <p className="mt-3 text-sm leading-relaxed text-[#4A4F5A]">
+                  {vehicle.description}
+                </p>
+              </div>
+
+              {/* 6 Specification Tiles matching Wireframe Page 2 & 4 */}
+              <div className="mt-6 border-t border-[#ECEDF2] pt-5">
+                <h2 className="font-display text-base font-bold text-[#1C1F26]">
+                  Specifications
+                </h2>
+                <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Brand</dt>
+                    <dd className="mt-1 text-sm font-semibold">{vehicle.brand}</dd>
+                  </div>
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Model</dt>
+                    <dd className="mt-1 text-sm font-semibold">{vehicle.model}</dd>
+                  </div>
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Seats</dt>
+                    <dd className="mt-1 text-sm font-semibold tabular-nums">{vehicle.seats} seats</dd>
+                  </div>
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Transmission</dt>
+                    <dd className="mt-1 text-sm font-semibold">{vehicle.trans}</dd>
+                  </div>
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Fuel type</dt>
+                    <dd className="mt-1 text-sm font-semibold">{vehicle.fuel}</dd>
+                  </div>
+                  <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3.5">
+                    <dt className="text-xs text-[#5B606B]">Rate</dt>
+                    <dd className="mt-1 text-sm font-semibold tabular-nums">
+                      {formatPeso(vehicle.rate)} / day
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+
+            {/* Verified Customer Reviews */}
+            <section className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
+              <div className="flex items-center justify-between border-b border-[#ECEDF2] pb-4">
+                <h2 className="font-display text-lg font-bold">
+                  Ratings and feedback
+                </h2>
+                <span className="inline-flex items-center gap-1 text-sm font-semibold tabular-nums">
+                  <Star className="h-4 w-4 fill-[#D97706] text-[#D97706]" />
+                  {vehicle.rating.toFixed(1)} ({vehicleFeedbacks.length})
+                </span>
+              </div>
+
+              {vehicleFeedbacks.length === 0 ? (
+                <p className="mt-4 text-sm text-[#5B606B]">
+                  No completed trip reviews yet for this vehicle.
+                </p>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  {vehicleFeedbacks.map((fb) => (
+                    <article
+                      key={fb.id}
+                      className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-[#1C1F26]">
+                          {fb.userName} · ★ {fb.rating}/5
+                          {fb.withDriver && fb.driverRating
+                            ? ` · Driver ★ ${fb.driverRating}/5`
+                            : ''}
+                        </span>
+                        <span className="font-mono-num text-xs text-[#5B606B]">{fb.date}</span>
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed text-[#4A4F5A]">
+                        {fb.comment}
+                      </p>
+                    </article>
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Right column: Reservation & Availability Calendar */}
+          <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6 lg:sticky lg:top-6">
+            <div className="flex items-baseline justify-between border-b border-[#ECEDF2] pb-4">
+              <div>
+                <span className="font-display text-2xl font-extrabold text-[#1C1F26] tabular-nums">
+                  {formatPeso(vehicle.rate)}
+                </span>
+                <span className="text-sm text-[#5B606B]"> / day</span>
+              </div>
+              <span className="text-xs text-[#5B606B]">{vehicle.hub}</span>
+            </div>
+
+            <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="book-start" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Pick-up date
+                  </label>
+                  <input
+                    id="book-start"
+                    type="date"
+                    min={today}
+                    value={start}
+                    onChange={(e) => {
+                      setStart(e.target.value);
+                      if (end && e.target.value > end) {
+                        setEnd(e.target.value);
+                      }
+                      setErrorMsg('');
+                    }}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="book-end" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Return date
+                  </label>
+                  <input
+                    id="book-end"
+                    type="date"
+                    min={start || today}
+                    value={end}
+                    onChange={(e) => {
+                      setEnd(e.target.value);
+                      setErrorMsg('');
+                    }}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="book-hub" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Pickup location
+                </label>
+                <select
+                  id="book-hub"
+                  value={pickupHub}
+                  onChange={(e) => setPickupHub(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                >
+                  {METRO_MANILA_HUBS.map((h) => (
+                    <option key={h} value={h}>
+                      {h}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {vehicle.withDriverAvailable && (
+                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-3.5">
+                  <input
+                    type="checkbox"
+                    checked={withDriver}
+                    onChange={(e) => setWithDriver(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 accent-[#6B47E9]"
+                  />
+                  <span className="text-sm">
+                    <strong className="block font-semibold text-[#1C1F26]">
+                      Include professional driver (+{formatPeso(vehicle.driverRate)} / day)
+                    </strong>
+                    <span className="text-xs text-[#5B606B]">
+                      Ideal for travelers unfamiliar with Metro Manila roads.
+                    </span>
+                  </span>
+                </label>
+              )}
+
+              <div>
+                <label htmlFor="book-note" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Pickup notes (optional)
+                </label>
+                <input
+                  id="book-note"
+                  type="text"
+                  placeholder="e.g. Preferred pickup time or terminal gate"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+              </div>
+
+              {/* 35-day Availability Calendar */}
+              <div className="rounded-xl border border-dashed border-[#D5D8DE] p-3.5">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#1C1F26]">
+                    <Calendar className="h-3.5 w-3.5 text-[#6B47E9]" />
+                    Availability calendar
+                  </span>
+                  <span className="text-[#5B606B]">Strikethrough: booked</span>
+                </div>
+                <div className="mt-2.5 grid grid-cols-7 gap-1.5">
+                  {calendarDays.map((d) => {
+                    const inSelectedRange = Boolean(
+                      start && end && d.iso >= start && d.iso <= end,
+                    );
+                    return (
+                      <button
+                        key={d.iso}
+                        type="button"
+                        disabled={d.isBooked}
+                        title={`${d.monthLabel} ${d.dayNum} (${d.isBooked ? 'Booked' : 'Available'})`}
+                        onClick={() => {
+                          if (!start || (start && end)) {
+                            setStart(d.iso);
+                            setEnd(d.iso);
+                          } else if (d.iso >= start) {
+                            setEnd(d.iso);
+                          } else {
+                            setStart(d.iso);
+                            setEnd(d.iso);
+                          }
+                          setErrorMsg('');
+                        }}
+                        className={`rounded-md py-1.5 text-center text-xs tabular-nums transition-colors ${
+                          d.isBooked
+                            ? 'cursor-not-allowed bg-[#E3E5EA] text-[#7D8392] line-through'
+                            : inSelectedRange
+                            ? 'bg-[#6B47E9] font-bold text-white cursor-pointer'
+                            : 'bg-[#F4F5F7] text-[#1C1F26] hover:bg-[#E4E0FA] cursor-pointer'
+                        }`}
+                      >
+                        {d.dayNum}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Price Breakdown */}
+              <div className="space-y-1.5 border-t border-[#ECEDF2] pt-4 text-sm">
+                <div className="flex justify-between text-[#5B606B]">
+                  <span>
+                    {formatPeso(vehicle.rate)} × {days} {days === 1 ? 'day' : 'days'}
+                  </span>
+                  <span className="font-medium text-[#1C1F26] tabular-nums">
+                    {formatPeso(baseTotal)}
+                  </span>
+                </div>
+                {withDriver && vehicle.withDriverAvailable && (
+                  <div className="flex justify-between text-[#5B606B]">
+                    <span>
+                      Driver ({days} {days === 1 ? 'day' : 'days'})
+                    </span>
+                    <span className="font-medium text-[#1C1F26] tabular-nums">
+                      {formatPeso(driverTotal)}
+                    </span>
+                  </div>
+                )}
+                <div className="flex justify-between border-t border-[#ECEDF2] pt-2 text-base font-bold text-[#1C1F26]">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums">{formatPeso(grandTotal)}</span>
+                </div>
+              </div>
+
+              {errorMsg && (
+                <p role="alert" className="text-xs font-medium text-[#B3261E]">
+                  {errorMsg}
+                </p>
+              )}
+
+              {user ? (
+                <button
+                  type="submit"
+                  className="h-11 w-full rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] cursor-pointer"
+                >
+                  Reserve this vehicle
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/login')}
+                  className="h-11 w-full rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] cursor-pointer"
+                >
+                  Log in or sign up to reserve
+                </button>
+              )}
+            </form>
+          </aside>
+        </div>
+      </div>
+
+      <Footer onNavigate={onNavigate} />
+    </div>
+  );
+}
