@@ -4,6 +4,8 @@ import { User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
+import { PolicyModal, PolicyTab } from '../components/PolicyModal';
+import { ThemedDatePicker } from '../components/ThemedDatePicker';
 
 interface SignupPageProps {
   user: User | null;
@@ -41,6 +43,8 @@ export function SignupPage({
   const [pw, setPw] = useState('');
   const [pw2, setPw2] = useState('');
   const [agree, setAgree] = useState(false);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTab>('rental');
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   const handleLicenseUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -185,12 +189,13 @@ export function SignupPage({
                   <label htmlFor="s-lic-exp" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Expiration date
                   </label>
-                  <input
+                  <ThemedDatePicker
                     id="s-lic-exp"
-                    type="date"
+                    surface="white"
                     value={licenseExpiry}
-                    onChange={(e) => setLicenseExpiry(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                    yearRange={[new Date().getFullYear(), new Date().getFullYear() + 15]}
+                    placeholder="Select expiry"
+                    onChange={setLicenseExpiry}
                   />
                 </div>
               </div>
@@ -240,15 +245,42 @@ export function SignupPage({
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2.5 pt-1 text-xs text-[#4A4F5A]">
+            <div className="flex items-start gap-2.5 pt-1 text-xs text-[#4A4F5A]">
               <input
+                id="s-agree"
                 type="checkbox"
                 checked={agree}
                 onChange={(e) => setAgree(e.target.checked)}
-                className="h-4 w-4 accent-[#6B47E9]"
+                className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
               />
-              <span>I agree to the VeloRent rental and license verification policies</span>
-            </label>
+              <span className="leading-relaxed">
+                <label htmlFor="s-agree" className="cursor-pointer">
+                  I agree to the{' '}
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPolicyTab('rental');
+                    setPolicyOpen(true);
+                  }}
+                  className="font-semibold text-[#6B47E9] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  VeloRent Rental Policies
+                </button>{' '}
+                and{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPolicyTab('privacy');
+                    setPolicyOpen(true);
+                  }}
+                  className="font-semibold text-[#6B47E9] underline-offset-2 hover:underline cursor-pointer"
+                >
+                  Data Privacy Notice (RA 10173)
+                </button>
+                .
+              </span>
+            </div>
             {errors.agree && <p className="text-xs text-[#B3261E]">{errors.agree}</p>}
 
             <button
@@ -272,6 +304,17 @@ export function SignupPage({
         </div>
       </div>
       <Footer onNavigate={onNavigate} />
+
+      <PolicyModal
+        open={policyOpen}
+        activeTab={policyTab}
+        onTabChange={setPolicyTab}
+        onClose={() => setPolicyOpen(false)}
+        onAccept={() => {
+          setAgree(true);
+          setErrors((prev) => ({ ...prev, agree: '' }));
+        }}
+      />
     </div>
   );
 }

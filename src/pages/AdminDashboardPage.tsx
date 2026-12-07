@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   BarChart3,
   Car,
@@ -11,6 +11,8 @@ import {
   Edit3,
   LogOut,
   Search,
+  ShieldCheck,
+  X,
 } from 'lucide-react';
 import {
   FuelType,
@@ -30,6 +32,7 @@ import {
   formatPeso,
 } from '../store/velorentStore';
 import { VehicleMedia } from '../components/VehicleMedia';
+import { ThemedDatePicker } from '../components/ThemedDatePicker';
 
 interface AdminDashboardPageProps {
   user: User | null;
@@ -37,6 +40,8 @@ interface AdminDashboardPageProps {
   users: User[];
   reservations: Reservation[];
   payments: Payment[];
+  liveNotice?: { type: string; summary: string; at: string } | null;
+  onDismissNotice?: () => void;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSaveVehicle: (vehicle: Omit<Vehicle, 'id'> & { id?: number }) => void;
@@ -65,6 +70,8 @@ export function AdminDashboardPage({
   users,
   reservations,
   payments,
+  liveNotice,
+  onDismissNotice,
   onNavigate,
   onLogout,
   onSaveVehicle,
@@ -108,6 +115,23 @@ export function AdminDashboardPage({
   );
   const [banReason, setBanReason] = useState('Late return');
   const [banRemarks, setBanRemarks] = useState('');
+
+  // Admin "View" popup inspector for allowed customer credentials, reservations & payments
+  const [detailModal, setDetailModal] = useState<
+    | { kind: 'reservation'; id: number }
+    | { kind: 'payment'; id: number }
+    | { kind: 'customer'; id: number }
+    | null
+  >(null);
+
+  useEffect(() => {
+    if (!detailModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDetailModal(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [detailModal]);
 
   const scopedReservations = useMemo(() => {
     if (period === 'all') return reservations;
@@ -222,6 +246,7 @@ export function AdminDashboardPage({
       withDriverAvailable: true,
       driverRate: 850,
       blocked: [],
+      gallery: {},
     });
     setBlockFrom('');
     setBlockTo('');
@@ -231,6 +256,8 @@ export function AdminDashboardPage({
     e.preventDefault();
     if (!editingVehicle) return;
     if (!editingVehicle.brand?.trim() || !editingVehicle.model?.trim()) return;
+
+    const coverImage = editingVehicle.gallery?.front || editingVehicle.imageUrl;
 
     onSaveVehicle({
       id: editingVehicle.id,
@@ -255,7 +282,11 @@ export function AdminDashboardPage({
         ? Number(editingVehicle.driverRate) || 800
         : 0,
       blocked: editingVehicle.blocked || [],
-      imageUrl: editingVehicle.imageUrl,
+      imageUrl: coverImage,
+      gallery: {
+        ...editingVehicle.gallery,
+        front: coverImage,
+      },
     });
     setEditingVehicle(null);
   };
@@ -270,13 +301,31 @@ export function AdminDashboardPage({
     setBlockTo('');
   };
 
-  const handleVehicleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleVehicleAngleImage = (
+    angle: 'front' | 'side' | 'rear' | 'interior',
+    value?: string,
+  ) => {
+    setEditingVehicle((prev) => {
+      if (!prev) return prev;
+      const nextGallery = { ...(prev.gallery || {}), [angle]: value };
+      return {
+        ...prev,
+        imageUrl: angle === 'front' ? value : prev.imageUrl,
+        gallery: nextGallery,
+      };
+    });
+  };
+
+  const handleVehicleImageUpload = (
+    angle: 'front' | 'side' | 'rear' | 'interior',
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) => {
     const file = e.target.files?.[0];
     if (!file || !editingVehicle) return;
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setEditingVehicle({ ...editingVehicle, imageUrl: reader.result });
+        handleVehicleAngleImage(angle, reader.result);
       }
     };
     reader.readAsDataURL(file);
@@ -483,6 +532,25 @@ export function AdminDashboardPage({
           )}
         </header>
 
+        {liveNotice && (
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs text-[#1C1F26]">
+            <span>
+              <strong className="font-semibold text-[#6B47E9]">Live update:</strong>{' '}
+              {liveNotice.summary}{' '}
+              <span className="text-[#5B606B]">({liveNotice.at})</span>
+            </span>
+            {onDismissNotice && (
+              <button
+                type="button"
+                onClick={onDismissNotice}
+                className="font-semibold text-[#5B606B] hover:text-[#1C1F26] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
         {/* TAB 1: DASHBOARD OVERVIEW (Wireframe Page 9) */}
         {tab === 'overview' && (
           <div className="mt-6 space-y-6">
@@ -617,12 +685,13 @@ export function AdminDashboardPage({
                       <th className="px-3 py-2.5">Dates</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
                       <th className="px-3 py-2.5">Status</th>
+                      <th className="px-3 py-2.5 text-right">Details</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ECEDF2]">
                     {reservations.length === 0 ? (
                       <tr>
-                        <td colSpan={6} className="px-3 py-8 text-center text-xs text-[#5B606B]">
+                        <td colSpan={7} className="px-3 py-8 text-center text-xs text-[#5B606B]">
                           No reservation requests yet.
                         </td>
                       </tr>
@@ -651,6 +720,19 @@ export function AdminDashboardPage({
                               </td>
                               <td className={`px-3 py-2.5 text-xs font-semibold ${statusColor(r.status)}`}>
                                 {r.status}
+                              </td>
+                              <td className="px-3 py-2.5 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSelectedResId(r.id);
+                                    setResNoteDraft(r.adminNote || '');
+                                    setDetailModal({ kind: 'reservation', id: r.id });
+                                  }}
+                                  className="h-7 rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                                >
+                                  View
+                                </button>
                               </td>
                             </tr>
                           );
@@ -684,67 +766,84 @@ export function AdminDashboardPage({
                   </button>
                 </div>
 
-                {/* Vehicle Image Upload & URL */}
-                <div className="mt-5 rounded-xl border border-dashed border-[#C5C9D6] bg-[#F8F9FB] p-5 space-y-4">
-                  <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-3.5">
-                      <div className="h-16 w-24 shrink-0 overflow-hidden rounded-lg border border-[#DCE0E8] bg-white">
-                        <VehicleMedia
-                          src={editingVehicle.imageUrl}
-                          alt={`${editingVehicle.brand || 'Vehicle'} preview`}
-                          brand={editingVehicle.brand || 'Vehicle'}
-                          model={editingVehicle.model || 'Preview'}
-                          type={(editingVehicle.type as VehicleCategory) || 'Sedan'}
-                          className="h-full w-full"
-                        />
-                      </div>
-                      <div>
-                        <p className="text-sm font-semibold text-[#1C1F26]">Vehicle cover image</p>
-                        <p className="text-xs text-[#5B606B]">
-                          Upload a photo file or paste an image URL below.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleVehicleImageUpload}
-                        className="text-xs text-[#5B606B] file:mr-3 file:rounded-lg file:border-0 file:bg-[#6B47E9] file:px-3 file:py-2 file:text-xs file:font-semibold file:text-white cursor-pointer"
-                      />
-                      {editingVehicle.imageUrl && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditingVehicle({ ...editingVehicle, imageUrl: undefined })
-                          }
-                          className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs font-semibold text-[#5B606B] hover:text-[#B3261E] cursor-pointer"
-                        >
-                          Remove
-                        </button>
-                      )}
-                    </div>
+                {/* Vehicle Images: 4 Perspectives matching Wireframe Page 11 */}
+                <div className="mt-5 rounded-xl border border-dashed border-[#C5C9D6] bg-[#F8F9FB] p-5">
+                  <div className="mb-3">
+                    <p className="text-sm font-semibold text-[#1C1F26]">
+                      Vehicle images (4 perspectives)
+                    </p>
+                    <p className="text-xs text-[#5B606B]">
+                      Upload photos or paste URLs for Front (Cover), Side, Rear, and Interior views.
+                    </p>
                   </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                      Or image URL (optional)
-                    </label>
-                    <input
-                      type="url"
-                      placeholder="https://example.com/my-car-photo.jpg"
-                      value={
-                        editingVehicle.imageUrl && !editingVehicle.imageUrl.startsWith('data:')
-                          ? editingVehicle.imageUrl
-                          : ''
-                      }
-                      onChange={(e) =>
-                        setEditingVehicle({
-                          ...editingVehicle,
-                          imageUrl: e.target.value.trim() || undefined,
-                        })
-                      }
-                      className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
-                    />
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                    {(
+                      [
+                        { key: 'front', label: 'Front / Cover' },
+                        { key: 'side', label: 'Side' },
+                        { key: 'rear', label: 'Rear' },
+                        { key: 'interior', label: 'Interior' },
+                      ] as const
+                    ).map((slot) => {
+                      const currentSrc =
+                        slot.key === 'front'
+                          ? editingVehicle.gallery?.front || editingVehicle.imageUrl
+                          : editingVehicle.gallery?.[slot.key];
+                      return (
+                        <div
+                          key={slot.key}
+                          className="flex flex-col rounded-xl border border-[#DCE0E8] bg-white p-3"
+                        >
+                          <span className="mb-2 text-xs font-bold text-[#1C1F26]">
+                            {slot.label}
+                          </span>
+                          <div className="h-24 w-full overflow-hidden rounded-lg border border-[#ECEDF2]">
+                            <VehicleMedia
+                              src={currentSrc}
+                              alt={`${slot.label} preview`}
+                              brand={editingVehicle.brand || 'Vehicle'}
+                              model={editingVehicle.model || slot.label}
+                              type={(editingVehicle.type as VehicleCategory) || 'Sedan'}
+                              emptyLabel={slot.label}
+                              className="h-full w-full"
+                            />
+                          </div>
+                          <div className="mt-2.5 flex items-center gap-1.5">
+                            <label className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center rounded-lg bg-[#6B47E9] px-2 text-[11px] font-semibold text-white hover:bg-[#5935D6]">
+                              <span>Upload</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => handleVehicleImageUpload(slot.key, e)}
+                                className="sr-only"
+                              />
+                            </label>
+                            {currentSrc && (
+                              <button
+                                type="button"
+                                onClick={() => handleVehicleAngleImage(slot.key, undefined)}
+                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-2 text-[11px] font-semibold text-[#5B606B] hover:text-[#B3261E] cursor-pointer"
+                              >
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                          <input
+                            type="url"
+                            placeholder="Or paste image URL..."
+                            value={currentSrc && !currentSrc.startsWith('data:') ? currentSrc : ''}
+                            onChange={(e) =>
+                              handleVehicleAngleImage(
+                                slot.key,
+                                e.target.value.trim() || undefined,
+                              )
+                            }
+                            className="mt-2 h-8 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-2.5 text-[11px]"
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
 
@@ -925,23 +1024,30 @@ export function AdminDashboardPage({
                     <span className="text-xs font-bold text-[#1C1F26] sm:mr-auto sm:self-center">
                       Block unavailable dates
                     </span>
-                    <div>
+                    <div className="min-w-[155px]">
                       <label className="mb-1 block text-xs text-[#5B606B]">From</label>
-                      <input
-                        type="date"
+                      <ThemedDatePicker
                         value={blockFrom}
-                        onChange={(e) => setBlockFrom(e.target.value)}
-                        className="h-9 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-xs"
+                        rangeStart={blockFrom}
+                        rangeEnd={blockTo}
+                        placeholder="Start date"
+                        onChange={(next) => {
+                          setBlockFrom(next);
+                          if (blockTo && next && next > blockTo) {
+                            setBlockTo(next);
+                          }
+                        }}
                       />
                     </div>
-                    <div>
+                    <div className="min-w-[155px]">
                       <label className="mb-1 block text-xs text-[#5B606B]">To</label>
-                      <input
-                        type="date"
+                      <ThemedDatePicker
                         min={blockFrom}
                         value={blockTo}
-                        onChange={(e) => setBlockTo(e.target.value)}
-                        className="h-9 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-xs"
+                        rangeStart={blockFrom}
+                        rangeEnd={blockTo}
+                        placeholder="End date"
+                        onChange={setBlockTo}
                       />
                     </div>
                     <button
@@ -1198,8 +1304,9 @@ export function AdminDashboardPage({
                                 onClick={() => {
                                   setSelectedResId(r.id);
                                   setResNoteDraft(r.adminNote || '');
+                                  setDetailModal({ kind: 'reservation', id: r.id });
                                 }}
-                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] cursor-pointer"
+                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
                               >
                                 View
                               </button>
@@ -1232,10 +1339,31 @@ export function AdminDashboardPage({
                         </div>
 
                         <div className="space-y-2 border-t border-[#ECEDF2] pt-4 text-xs">
-                          <p className="font-semibold text-[#1C1F26]">Customer</p>
+                          <p className="font-semibold text-[#1C1F26]">Customer &amp; credentials</p>
                           <p className="text-[#5B606B]">
                             {cust ? `${cust.first} ${cust.last} · ${cust.phone} · ${cust.email}` : 'Unknown'}
                           </p>
+                          {cust && (
+                            <p className="text-[#5B606B]">
+                              LTO License:{' '}
+                              <span className="font-mono-num font-semibold text-[#1C1F26]">
+                                {cust.license}
+                              </span>{' '}
+                              ({cust.licenseStatus || 'Pending'}){' '}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCustId(cust.id);
+                                  setBanReason(cust.banReason || 'Late return');
+                                  setBanRemarks(cust.banRemarks || '');
+                                  setDetailModal({ kind: 'customer', id: cust.id });
+                                }}
+                                className="ml-1 font-semibold text-[#6B47E9] underline cursor-pointer"
+                              >
+                                View credentials
+                              </button>
+                            </p>
+                          )}
                           <p className="pt-1 font-semibold text-[#1C1F26]">Vehicle</p>
                           <p className="text-[#5B606B]">
                             {veh ? `${veh.brand} ${veh.model} · ${veh.plateNumber}` : 'Vehicle'}
@@ -1407,8 +1535,11 @@ export function AdminDashboardPage({
                             <td className="px-4 py-3 text-right">
                               <button
                                 type="button"
-                                onClick={() => setSelectedPayId(p.id)}
-                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] cursor-pointer"
+                                onClick={() => {
+                                  setSelectedPayId(p.id);
+                                  setDetailModal({ kind: 'payment', id: p.id });
+                                }}
+                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
                               >
                                 View
                               </button>
@@ -1598,8 +1729,9 @@ export function AdminDashboardPage({
                                 setSelectedCustId(c.id);
                                 setBanReason(c.banReason || 'Late return');
                                 setBanRemarks(c.banRemarks || '');
+                                setDetailModal({ kind: 'customer', id: c.id });
                               }}
-                              className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] cursor-pointer"
+                              className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
                             >
                               View
                             </button>
@@ -1770,6 +1902,467 @@ export function AdminDashboardPage({
           </div>
         )}
       </main>
+
+      {/* Admin View Inspector Modal (Customer Credentials, Reservations & Payment Proofs) */}
+      {detailModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setDetailModal(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white shadow-2xl"
+          >
+            {detailModal.kind === 'customer' && (() => {
+              const cust = users.find((u) => u.id === detailModal.id);
+              if (!cust) return null;
+              const custRes = reservations.filter((r) => r.userId === cust.id);
+              const completedCount = custRes.filter((r) => r.status === 'Completed').length;
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
+                    <div>
+                      <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B47E9]">
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        <span>Customer Credentials &amp; LTO Verification</span>
+                      </p>
+                      <h2 className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
+                        {cust.first} {cust.last}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      aria-label="Close customer credentials"
+                      className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] hover:text-[#1C1F26] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
+                    <dl className="grid grid-cols-1 gap-3 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-[#5B606B]">Account status</dt>
+                        <dd className={`mt-0.5 font-bold ${statusColor(cust.banned ? 'Banned' : 'Active')}`}>
+                          {cust.banned ? 'Banned' : 'Active'}
+                          {cust.banned && cust.banReason ? ` · ${cust.banReason}` : ''}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Registered</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">
+                          {cust.registeredAt || '—'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Email address</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26] break-all">{cust.email}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Contact number</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">{cust.phone}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Date of birth</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">
+                          {cust.dob || 'Not provided'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Address</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">
+                          {cust.address || 'Not provided'}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="rounded-xl border border-[#E2E5EC] p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                          LTO Driver&apos;s License Credentials
+                        </h3>
+                        <span
+                          className={`font-semibold ${
+                            cust.licenseStatus === 'Verified'
+                              ? 'text-[#1E6B34]'
+                              : cust.licenseStatus === 'Pending'
+                              ? 'text-[#B45309]'
+                              : 'text-[#5B606B]'
+                          }`}
+                        >
+                          {cust.licenseStatus || 'Pending'}
+                        </span>
+                      </div>
+
+                      <dl className="grid grid-cols-2 gap-3">
+                        <div>
+                          <dt className="text-[#5B606B]">License number</dt>
+                          <dd className="font-mono-num mt-0.5 text-sm font-bold text-[#1C1F26]">
+                            {cust.license}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt className="text-[#5B606B]">Expiration date</dt>
+                          <dd className="font-mono-num mt-0.5 text-sm font-semibold text-[#1C1F26]">
+                            {cust.licenseExpiry || 'Not provided'}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <div className="rounded-lg border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-3 text-center">
+                        {cust.licenseDataUrl ? (
+                          <img
+                            src={cust.licenseDataUrl}
+                            alt={`LTO license of ${cust.first} ${cust.last}`}
+                            className="mx-auto max-h-60 w-full rounded object-contain"
+                          />
+                        ) : (
+                          <p className="py-4 text-[#5B606B]">
+                            No scanned copy of driver&apos;s license uploaded yet.
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[#5B606B] truncate">
+                          File: {cust.licenseFileName || 'None'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onVerifyCustomerLicense(
+                              cust.id,
+                              cust.licenseStatus === 'Verified' ? 'Pending' : 'Verified',
+                            )
+                          }
+                          className="h-9 rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                        >
+                          {cust.licenseStatus === 'Verified'
+                            ? 'Mark license pending'
+                            : 'Verify LTO license'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-[#ECEDF2] p-4">
+                      <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                        Rental History ({custRes.length} total · {completedCount} completed)
+                      </h3>
+                      {custRes.length === 0 ? (
+                        <p className="mt-2 text-[#5B606B]">No reservations made by this customer yet.</p>
+                      ) : (
+                        <ul className="mt-2.5 space-y-1.5">
+                          {custRes.slice(0, 5).map((r) => {
+                            const v = vehicles.find((item) => item.id === r.vehicleId);
+                            return (
+                              <li
+                                key={r.id}
+                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-[#F8F9FB] px-3 py-2"
+                              >
+                                <span className="font-medium text-[#1C1F26]">
+                                  #{r.id} · {v ? `${v.brand} ${v.model}` : 'Vehicle'} ({r.start} → {r.end})
+                                </span>
+                                <span className={`font-semibold ${statusColor(r.status)}`}>{r.status}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateCustomerBan(
+                          cust.id,
+                          !cust.banned,
+                          banReason,
+                          banRemarks,
+                        )
+                      }
+                      className={`h-9 rounded-lg px-4 text-xs font-semibold cursor-pointer ${
+                        cust.banned
+                          ? 'bg-[#1E6B34] text-white'
+                          : 'border border-[#F1C5C2] bg-white text-[#B3261E] hover:bg-[#FEF2F2]'
+                      }`}
+                    >
+                      {cust.banned ? 'Restore customer access' : 'Ban customer'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+
+            {detailModal.kind === 'reservation' && (() => {
+              const resItem = reservations.find((r) => r.id === detailModal.id);
+              if (!resItem) return null;
+              const cust = users.find((u) => u.id === resItem.userId);
+              const veh = vehicles.find((v) => v.id === resItem.vehicleId);
+              const pay = payments.find((p) => p.resId === resItem.id);
+              const days = countDays(resItem.start, resItem.end);
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
+                    <div>
+                      <p className="text-xs font-semibold text-[#6B47E9]">Reservation details</p>
+                      <h2 className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
+                        Reservation #{resItem.id} ·{' '}
+                        <span className={statusColor(resItem.status)}>{resItem.status}</span>
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      aria-label="Close reservation details"
+                      className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] hover:text-[#1C1F26] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
+                    <dl className="grid grid-cols-1 gap-3 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4 sm:grid-cols-2">
+                      <div>
+                        <dt className="text-[#5B606B]">Vehicle</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">
+                          {veh ? `${veh.brand} ${veh.model} (${veh.plateNumber})` : 'Vehicle'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Pickup hub</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">{resItem.pickupHub}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Rental period</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">
+                          {resItem.start} → {resItem.end} ({days} {days === 1 ? 'day' : 'days'})
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Drive option &amp; total</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26] tabular-nums">
+                          {resItem.withDriver ? 'With driver' : 'Self-drive'} · {formatPeso(resItem.total)}
+                        </dd>
+                      </div>
+                      {resItem.note && (
+                        <div className="sm:col-span-2">
+                          <dt className="text-[#5B606B]">Customer pickup note</dt>
+                          <dd className="mt-0.5 text-[#1C1F26]">{resItem.note}</dd>
+                        </div>
+                      )}
+                    </dl>
+
+                    {cust && (
+                      <div className="rounded-xl border border-[#E2E5EC] p-4 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                            Customer Credentials
+                          </h3>
+                          <button
+                            type="button"
+                            onClick={() => setDetailModal({ kind: 'customer', id: cust.id })}
+                            className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                          >
+                            Inspect LTO license &amp; scan →
+                          </button>
+                        </div>
+                        <p className="text-[#4A4F5A]">
+                          <strong>{cust.first} {cust.last}</strong> · {cust.phone} · {cust.email}
+                        </p>
+                        <p className="text-[#4A4F5A]">
+                          LTO License:{' '}
+                          <span className="font-mono-num font-semibold text-[#1C1F26]">
+                            {cust.license}
+                          </span>{' '}
+                          ({cust.licenseStatus || 'Pending'})
+                        </p>
+                      </div>
+                    )}
+
+                    <div className="rounded-xl border border-[#E2E5EC] p-4 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-[#1C1F26]">Payment status</p>
+                        <p className="text-[#5B606B]">
+                          {pay
+                            ? `${pay.status} · ${pay.method} · Ref ${pay.ref}`
+                            : 'No payment proof submitted yet'}
+                        </p>
+                      </div>
+                      {pay && (
+                        <button
+                          type="button"
+                          onClick={() => setDetailModal({ kind: 'payment', id: pay.id })}
+                          className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 font-semibold text-[#6B47E9] hover:border-[#6B47E9] cursor-pointer"
+                        >
+                          View payment proof
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block font-semibold text-[#5B606B]">
+                        Note to customer
+                      </label>
+                      <textarea
+                        rows={2}
+                        placeholder="Pickup instructions or rejection reason"
+                        value={resNoteDraft || resItem.adminNote || ''}
+                        onChange={(e) => setResNoteDraft(e.target.value)}
+                        className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-2.5 text-xs"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateReservationStatus(resItem.id, 'Rejected', resNoteDraft)
+                      }
+                      className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateReservationStatus(resItem.id, 'Approved', resNoteDraft)
+                      }
+                      className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                    >
+                      Approve reservation
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+
+            {detailModal.kind === 'payment' && (() => {
+              const pay = payments.find((p) => p.id === detailModal.id);
+              if (!pay) return null;
+              const cust = users.find((u) => u.id === pay.userId);
+
+              return (
+                <>
+                  <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
+                    <div>
+                      <p className="text-xs font-semibold text-[#6B47E9]">Payment verification</p>
+                      <h2 className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
+                        Payment #{pay.id} ·{' '}
+                        <span className={statusColor(pay.status)}>{pay.status}</span>
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      aria-label="Close payment details"
+                      className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] hover:text-[#1C1F26] cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+
+                  <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
+                    <dl className="grid grid-cols-2 gap-3 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4">
+                      <div>
+                        <dt className="text-[#5B606B]">Customer</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">
+                          {cust ? `${cust.first} ${cust.last}` : 'Unknown'}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Reservation</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">
+                          #{pay.resId}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Method</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">{pay.method}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Reference no.</dt>
+                        <dd className="font-mono-num mt-0.5 font-semibold text-[#1C1F26]">{pay.ref}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Account name</dt>
+                        <dd className="mt-0.5 font-semibold text-[#1C1F26]">
+                          {pay.accountName || (cust ? `${cust.first} ${cust.last}` : '—')}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[#5B606B]">Amount submitted</dt>
+                        <dd className="font-mono-num mt-0.5 font-bold text-[#1C1F26]">
+                          {formatPeso(pay.amount)}
+                        </dd>
+                      </div>
+                    </dl>
+
+                    <div className="rounded-xl border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-4 text-center">
+                      {pay.proofDataUrl ? (
+                        <img
+                          src={pay.proofDataUrl}
+                          alt={`Payment proof ${pay.ref}`}
+                          className="mx-auto max-h-72 w-full rounded-lg object-contain"
+                        />
+                      ) : (
+                        <p className="py-6 text-[#5B606B]">
+                          Proof attachment: <strong>{pay.proofName || 'Receipt logged'}</strong>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePaymentStatus(pay.id, 'Rejected')}
+                      className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                    >
+                      Reject
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onUpdatePaymentStatus(pay.id, 'Verified')}
+                      className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                    >
+                      Verify payment
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

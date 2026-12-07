@@ -1,0 +1,204 @@
+import { useEffect } from 'react';
+import { ShieldCheck, FileText, X } from 'lucide-react';
+
+export type PolicyTab = 'rental' | 'privacy';
+
+interface PolicyModalProps {
+  open: boolean;
+  activeTab: PolicyTab;
+  onTabChange: (tab: PolicyTab) => void;
+  onClose: () => void;
+  onAccept?: () => void;
+}
+
+export function PolicyModal({
+  open,
+  activeTab,
+  onTabChange,
+  onClose,
+  onAccept,
+}: PolicyModalProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="policy-modal-title"
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4 py-6"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white shadow-xl"
+      >
+        {/* Header */}
+        <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
+          <div>
+            <p className="text-xs font-semibold text-[#6B47E9]">VeloRent Metro Manila</p>
+            <h2 id="policy-modal-title" className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
+              Policies &amp; Data Privacy Notice
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close policy modal"
+            className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] hover:text-[#1C1F26] cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Policy Tabs */}
+        <div className="flex gap-2 border-b border-[#ECEDF2] bg-[#F8F9FB] px-6 py-2.5">
+          <button
+            type="button"
+            onClick={() => onTabChange('rental')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === 'rental'
+                ? 'bg-[#6B47E9] text-white'
+                : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
+            }`}
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Rental Policies</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onTabChange('privacy')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+              activeTab === 'privacy'
+                ? 'bg-[#6B47E9] text-white'
+                : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Data Privacy Act (RA 10173)</span>
+          </button>
+        </div>
+
+        {/* Scrollable Content */}
+        <div className="flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-[#4A4F5A] space-y-4">
+          {activeTab === 'rental' ? (
+            <>
+              <p className="text-xs text-[#5B606B]">
+                Effective for all peer-to-peer and fleet reservations managed through VeloRent across Metro Manila.
+              </p>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  1. Eligibility &amp; LTO License Verification
+                </h3>
+                <p>
+                  Renters must register with truthful personal details and a valid, unexpired LTO driver&apos;s license for self-drive bookings. Vehicle owners and administrators reserve the right to verify license authenticity before releasing keys.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  2. Reservations &amp; Payment Confirmation
+                </h3>
+                <p>
+                  Submitted bookings are held pending manual review of payment proof (E-wallet, bank transfer, or card reference). Reservations with invalid or unpaid proofs may be cancelled so dates remain open for other renters.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  3. Pickup, Vehicle Care &amp; On-Time Return
+                </h3>
+                <p>
+                  Vehicles must be picked up and returned at the agreed Metro Manila hub and schedule in clean, roadworthy condition. Fuel levels should match pickup inspection, and any traffic citations, RFID tolls, or damages during self-drive trips are the renter&apos;s responsibility.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  4. Prohibited Use &amp; Account Restrictions
+                </h3>
+                <p>
+                  Subleasing, unauthorized out-of-region use, reckless driving, or repeated late returns may lead to booking cancellation and account suspension by VeloRent administrators.
+                </p>
+              </section>
+            </>
+          ) : (
+            <>
+              <p className="text-xs text-[#5B606B]">
+                In compliance with the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong> and its Implementing Rules and Regulations.
+              </p>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  1. Personal Information Collected
+                </h3>
+                <p>
+                  When you create a VeloRent account or submit a reservation, we collect your full name, email address, contact number, LTO driver&apos;s license number, expiration date, uploaded license copy, and payment reference records.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  2. Purpose &amp; Lawful Processing
+                </h3>
+                <p>
+                  Your personal data is processed strictly to verify renter eligibility, coordinate vehicle pickups and driver assignments across Metro Manila hubs, confirm booking payments, prevent fraud, and maintain rental safety records.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  3. Data Sharing &amp; Storage Security
+                </h3>
+                <p>
+                  Information is accessible only to authorized VeloRent fleet administrators and the vehicle owner handling your reservation. We do not sell, rent, or disclose your personal records or license images to third-party advertisers.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  4. Your Rights Under RA 10173
+                </h3>
+                <p>
+                  As a data subject, you have the right to be informed, access your stored account information, request corrections to inaccurate license or contact details via your Profile page, or request account and data removal once all active rentals are settled.
+                </p>
+              </section>
+            </>
+          )}
+        </div>
+
+        {/* Footer Actions */}
+        <div className="flex items-center justify-end gap-2.5 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#4A4F5A] hover:bg-[#F4F5F7] cursor-pointer"
+          >
+            Close
+          </button>
+          {onAccept && (
+            <button
+              type="button"
+              onClick={() => {
+                onAccept();
+                onClose();
+              }}
+              className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+            >
+              I understand &amp; agree
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

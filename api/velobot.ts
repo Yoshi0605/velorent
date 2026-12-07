@@ -109,23 +109,86 @@ function buildSystemInstruction(context?: VeloBotContext): string {
   ].join('\n');
 }
 
+function buildContextGroundedReply(message: string, context?: VeloBotContext): string {
+  const q = message.toLowerCase();
+  const vehicles = context?.vehicles ?? [];
+  const bookings = context?.userBookings ?? [];
+
+  if (/reserve|book|how.*rent|checkout|step/.test(q)) {
+    return (
+      'To reserve a vehicle on VeloRent:\n' +
+      '1. Sign up or log in with your LTO driver’s license details.\n' +
+      '2. Pick an available vehicle from the catalog and choose non-overlapping pickup and return dates.\n' +
+      '3. Select Self-Drive or With Driver (if offered), click Reserve, and submit your payment reference or receipt on Review & Pay.'
+    );
+  }
+
+  if (/rate|price|cost|how much|car|vehicle|fleet|available|suv|sedan|van|mpv|hatchback|hub|manila|makati|bgc/.test(q)) {
+    if (vehicles.length === 0) {
+      return 'There are no vehicles listed in the fleet catalog right now. Vehicle owners can add listings, daily rates, and pickup hubs in the Owner Portal (/admin).';
+    }
+    const availableVehicles = vehicles.filter((v) => v.available === 'Available');
+    const sample = (availableVehicles.length > 0 ? availableVehicles : vehicles)
+      .slice(0, 5)
+      .map(
+        (v) =>
+          `${v.brand} ${v.model} (${v.year}, ${v.seats} seats, ${v.trans}) at ₱${v.rate.toLocaleString('en-PH')}/day from ${v.hub}${
+            v.withDriverAvailable ? ` (+₱${v.driverRate.toLocaleString('en-PH')}/day driver)` : ''
+          }`,
+      )
+      .join('; ');
+    return `Here are the live listed vehicles (${vehicles.length} total, ${availableVehicles.length} available): ${sample}. Open any vehicle card to inspect its photos and calendar dates.`;
+  }
+
+  if (/payment|status|booking|my trip|receipt|gcash|verify|reservation/.test(q)) {
+    if (!context?.userName) {
+      return 'Please log in first so I can check your personal reservations and payment verification status. After booking, you submit your E-wallet, Bank Transfer, or Card proof on Checkout for owner verification.';
+    }
+    if (bookings.length === 0) {
+      return `Hi ${context.userName}, you do not have any reservations or payment records yet. Pick a vehicle on the home page to start a booking.`;
+    }
+    const summary = bookings
+      .slice(0, 4)
+      .map(
+        (b) =>
+          `Reservation #${b.id} (${b.vehicleLabel}, ${b.start} to ${b.end}): ${b.status}, Payment ${b.paymentStatus} (₱${b.total.toLocaleString('en-PH')})`,
+      )
+      .join(' | ');
+    return `Your latest bookings: ${summary}.`;
+  }
+
+  if (/policy|policies|privacy|data|ra 10173|license|lto|rule|cancel|driver/.test(q)) {
+    return (
+      'VeloRent Rental & Privacy Policies:\n' +
+      '- Valid LTO Driver’s License: Required for self-drive reservations; uploaded license details are verified by the owner/admin under the Data Privacy Act (RA 10173).\n' +
+      '- Payments & Dates: Manual payment proof is verified by the owner before pickup, and vehicles must be returned on schedule at the agreed Metro Manila hub.'
+    );
+  }
+
+  const fleetNote =
+    vehicles.length > 0
+      ? `There are currently ${vehicles.length} vehicle(s) listed in the catalog.`
+      : 'The vehicle catalog is currently empty until an owner adds a listing.';
+  const accountNote = context?.userName
+    ? `You are signed in as ${context.userName} with ${bookings.length} reservation(s).`
+    : 'You are browsing as a guest.';
+  return `I can help with VeloRent vehicle rates, availability, booking steps, payment status, and rental policies. ${fleetNote} ${accountNote} Ask a specific question like "What are the rental rates?" or "How do I reserve a vehicle?".`;
+}
+
 export async function runVeloBotChat(
   payload: VeloBotRequestPayload,
 ): Promise<{ status: number; body: { reply?: string; error?: string } }> {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
-    return {
-      status: 500,
-      body: {
-        error:
-          'VeloBot is not configured yet because GEMINI_API_KEY is missing on the server. Add GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables.',
-      },
-    };
-  }
-
   const message = typeof payload.message === 'string' ? payload.message.trim() : '';
   if (!message) {
     return { status: 400, body: { error: 'Please enter a message for VeloBot.' } };
+  }
+
+  if (!apiKey) {
+    return {
+      status: 200,
+      body: { reply: buildContextGroundedReply(message, payload.context) },
+    };
   }
 
   const ai = new GoogleGenAI({
@@ -154,79 +217,82 @@ export async function runVeloBotChat(
     : [];
 
   const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const candidateModels: Array<{
+    model: string;
+    thinkingLevel?: ThinkingLevel;
+  }> = [
+    { model: 'gemini-3.5-flash-lite' },
+    { model: 'gemini-3.1-flash-lite', thinkingLevel: ThinkingLevel.MINIMAL },
+    { model: 'gemini-4-hydrogen', thinkingLevel: ThinkingLevel.LOW },
+  ];
 
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const chat = ai.chats.create({
-        model: 'gemini-4-hydrogen',
-        history: safeHistory,
-        config: {
-          systemInstruction: buildSystemInstruction(payload.context),
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        },
-      });
-
-      const response = await chat.sendMessage({ message });
-      const reply = response.text?.trim();
-      if (!reply) {
-        return {
-          status: 502,
-          body: { error: 'VeloBot returned an empty response. Please try asking again.' },
-        };
-      }
-
-      return { status: 200, body: { reply } };
-    } catch (err: unknown) {
-      const rawMsg = err instanceof Error ? err.message : 'Unexpected Gemini API error.';
-      const lower = rawMsg.toLowerCase();
-      const isTransient =
-        lower.includes('503') ||
-        lower.includes('unavailable') ||
-        lower.includes('high demand');
-
-      if (isTransient && attempt < 2) {
-        await sleep(500 * Math.pow(2, attempt));
-        continue;
-      }
-
-      if (lower.includes('403') || lower.includes('permission_denied') || lower.includes('api_key_invalid')) {
-        return {
-          status: 403,
-          body: {
-            error:
-              'Gemini API key was rejected. Please verify your GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables.',
+  for (const candidate of candidateModels) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const chat = ai.chats.create({
+          model: candidate.model,
+          history: safeHistory,
+          config: {
+            systemInstruction: buildSystemInstruction(payload.context),
+            ...(candidate.thinkingLevel
+              ? { thinkingConfig: { thinkingLevel: candidate.thinkingLevel } }
+              : {}),
           },
-        };
-      }
+        });
 
-      if (lower.includes('429') || lower.includes('resource_exhausted')) {
-        return {
-          status: 429,
-          body: {
-            error: 'VeloBot rate limit reached. Please wait a moment and try again.',
-          },
-        };
-      }
+        const response = await chat.sendMessage({ message });
+        const reply = response.text?.trim();
+        if (reply) {
+          return { status: 200, body: { reply } };
+        }
+      } catch (err: unknown) {
+        const rawMsg = err instanceof Error ? err.message : 'Unexpected Gemini API error.';
+        const lower = rawMsg.toLowerCase();
 
-      if (isTransient) {
-        return {
-          status: 503,
-          body: {
-            error: 'VeloBot is temporarily busy due to high model demand. Please try again in a few seconds.',
-          },
-        };
-      }
+        if (
+          lower.includes('403') ||
+          lower.includes('permission_denied') ||
+          lower.includes('api_key_invalid')
+        ) {
+          return {
+            status: 403,
+            body: {
+              error:
+                'Gemini API key was rejected. Please check your GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables.',
+            },
+          };
+        }
 
-      return {
-        status: 500,
-        body: { error: `Unable to reach VeloBot right now: ${rawMsg}` },
-      };
+        const isRateLimit = lower.includes('429') || lower.includes('resource_exhausted');
+        const isTransient =
+          lower.includes('503') ||
+          lower.includes('unavailable') ||
+          lower.includes('high demand');
+
+        if (isRateLimit) {
+          break; // try next model immediately
+        }
+
+        if (isTransient) {
+          if (attempt < 1) {
+            await sleep(600);
+            continue;
+          }
+          break; // try next model
+        }
+
+        // Unknown/network glitch: try next candidate, then fallback cleanly
+        break;
+      }
     }
   }
 
+  // Graceful grounded fallback when all upstream Gemini models are momentarily rate-limited or congested
   return {
-    status: 503,
-    body: { error: 'VeloBot is temporarily unavailable. Please try again shortly.' },
+    status: 200,
+    body: {
+      reply: buildContextGroundedReply(message, payload.context),
+    },
   };
 }
 

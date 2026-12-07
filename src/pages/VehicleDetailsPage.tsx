@@ -13,6 +13,7 @@ import {
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';
+import { ThemedDatePicker } from '../components/ThemedDatePicker';
 
 interface VehicleDetailsPageProps {
   vehicleId: number;
@@ -186,37 +187,61 @@ export function VehicleDetailsPage({
           {/* Left column matching Wireframes Page 2 & 4 */}
           <div className="space-y-6">
             <div className="rounded-2xl border border-[#E2E5EC] bg-white p-5">
-              <div className="relative overflow-hidden rounded-xl border border-[#ECEDF2]">
-                <VehicleMedia
-                  src={vehicle.imageUrl}
-                  alt={`${vehicle.brand} ${vehicle.model} - ${angle} view`}
-                  brand={vehicle.brand}
-                  model={vehicle.model}
-                  type={vehicle.type}
-                  className="h-72 w-full sm:h-80"
-                />
-                <div className="border-t border-[#ECEDF2] bg-[#F8F9FB] px-4 py-2 text-xs text-[#5B606B]">
-                  Showing <strong className="text-[#1C1F26]">{angle}</strong> inspection view · Plate{' '}
-                  <span className="font-mono-num text-[#1C1F26]">{vehicle.plateNumber}</span>
-                </div>
-              </div>
+              {(() => {
+                const angleKey = angle.toLowerCase() as 'front' | 'side' | 'rear' | 'interior';
+                const angleSrc =
+                  angleKey === 'front'
+                    ? vehicle.gallery?.front || vehicle.imageUrl
+                    : vehicle.gallery?.[angleKey];
+                return (
+                  <div className="relative overflow-hidden rounded-xl border border-[#ECEDF2]">
+                    <VehicleMedia
+                      src={angleSrc}
+                      alt={`${vehicle.brand} ${vehicle.model} - ${angle} view`}
+                      brand={vehicle.brand}
+                      model={vehicle.model}
+                      type={vehicle.type}
+                      emptyLabel={
+                        angleKey !== 'front' && !angleSrc
+                          ? `No ${angle} photo uploaded yet (add in Owner Portal → Edit vehicle)`
+                          : undefined
+                      }
+                      className="h-72 w-full sm:h-80"
+                    />
+                    <div className="border-t border-[#ECEDF2] bg-[#F8F9FB] px-4 py-2 text-xs text-[#5B606B]">
+                      Showing <strong className="text-[#1C1F26]">{angle}</strong> inspection view · Plate{' '}
+                      <span className="font-mono-num text-[#1C1F26]">{vehicle.plateNumber}</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* 4 Gallery Angle Tabs matching Wireframe Page 2 */}
               <div className="mt-3 grid grid-cols-4 gap-2.5">
-                {(['Front', 'Side', 'Rear', 'Interior'] as GalleryAngle[]).map((tabAngle) => (
-                  <button
-                    key={tabAngle}
-                    type="button"
-                    onClick={() => setAngle(tabAngle)}
-                    className={`h-11 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
-                      angle === tabAngle
-                        ? 'border-[#6B47E9] bg-[#F5F2FF] text-[#6B47E9]'
-                        : 'border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F8F9FB]'
-                    }`}
-                  >
-                    {tabAngle}
-                  </button>
-                ))}
+                {(['Front', 'Side', 'Rear', 'Interior'] as GalleryAngle[]).map((tabAngle) => {
+                  const tabKey = tabAngle.toLowerCase() as 'front' | 'side' | 'rear' | 'interior';
+                  const hasPhoto =
+                    tabKey === 'front'
+                      ? Boolean(vehicle.gallery?.front || vehicle.imageUrl)
+                      : Boolean(vehicle.gallery?.[tabKey]);
+                  return (
+                    <button
+                      key={tabAngle}
+                      type="button"
+                      onClick={() => setAngle(tabAngle)}
+                      className={`h-11 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        angle === tabAngle
+                          ? 'border-[#6B47E9] bg-[#F5F2FF] text-[#6B47E9]'
+                          : 'border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F8F9FB]'
+                      }`}
+                    >
+                      <span>{tabAngle}</span>
+                      {!hasPhoto && tabAngle !== 'Front' && (
+                        <span className="ml-1 text-[10px] font-normal text-[#8B919E]">· empty</span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="mt-6">
@@ -338,19 +363,21 @@ export function VehicleDetailsPage({
                   <label htmlFor="book-start" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Pick-up date
                   </label>
-                  <input
+                  <ThemedDatePicker
                     id="book-start"
-                    type="date"
                     min={today}
                     value={start}
-                    onChange={(e) => {
-                      setStart(e.target.value);
-                      if (end && e.target.value > end) {
-                        setEnd(e.target.value);
+                    rangeStart={start}
+                    rangeEnd={end}
+                    blockedDates={calendarDays.filter((d) => d.isBooked).map((d) => d.iso)}
+                    placeholder="Select pick-up"
+                    onChange={(next) => {
+                      setStart(next);
+                      if (end && next && next > end) {
+                        setEnd(next);
                       }
                       setErrorMsg('');
                     }}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
                   />
                 </div>
 
@@ -358,16 +385,18 @@ export function VehicleDetailsPage({
                   <label htmlFor="book-end" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Return date
                   </label>
-                  <input
+                  <ThemedDatePicker
                     id="book-end"
-                    type="date"
                     min={start || today}
                     value={end}
-                    onChange={(e) => {
-                      setEnd(e.target.value);
+                    rangeStart={start}
+                    rangeEnd={end}
+                    blockedDates={calendarDays.filter((d) => d.isBooked).map((d) => d.iso)}
+                    placeholder="Select return"
+                    onChange={(next) => {
+                      setEnd(next);
                       setErrorMsg('');
                     }}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
                   />
                 </div>
               </div>

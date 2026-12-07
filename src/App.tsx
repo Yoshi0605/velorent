@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MotionConfig } from 'motion/react';
 import {
   PaymentMethod,
@@ -31,6 +31,7 @@ import { LoginPage } from './pages/LoginPage';
 import { SignupPage } from './pages/SignupPage';
 import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { VeloBotWidget } from './components/VeloBotWidget';
+import { RealtimeSyncClient, type SyncEventMeta } from './services/realtimeSync';
 
 function getBrowserPath(): string {
   return window.location.pathname + window.location.search;
@@ -42,11 +43,34 @@ export default function App() {
     loadSessionUserId(),
   );
   const [fullPath, setFullPath] = useState<string>(() => getBrowserPath());
+  const [liveNotice, setLiveNotice] = useState<SyncEventMeta | null>(null);
+  const dbRef = useRef<VeloRentDB>(db);
+  dbRef.current = db;
+  const syncClientRef = useRef<RealtimeSyncClient | null>(null);
 
   useEffect(() => {
     const onPop = () => setFullPath(getBrowserPath());
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    const client = new RealtimeSyncClient(
+      () => dbRef.current,
+      (remoteDb, event) => {
+        saveDB(remoteDb);
+        setDb(remoteDb);
+        if (event && event.summary) {
+          setLiveNotice(event);
+        }
+      },
+    );
+    syncClientRef.current = client;
+    const stop = client.start();
+    return () => {
+      syncClientRef.current = null;
+      stop();
+    };
   }, []);
 
   const navigate = (nextPath: string) => {
@@ -57,10 +81,17 @@ export default function App() {
     }
   };
 
-  const updateDB = (updater: (prev: VeloRentDB) => VeloRentDB) => {
+  const updateDB = (
+    updater: (prev: VeloRentDB) => VeloRentDB,
+    event?: Omit<SyncEventMeta, 'at'>,
+  ) => {
     setDb((prev) => {
       const next = updater(prev);
       saveDB(next);
+      syncClientRef.current?.publish(
+        next,
+        event ? { ...event, at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) } : undefined,
+      );
       return next;
     });
   };
@@ -108,10 +139,16 @@ export default function App() {
       verified: false,
       registeredAt: getTodayISO(),
     };
-    updateDB((prev) => ({
-      ...prev,
-      users: [...prev.users, newUser],
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        users: [...prev.users, newUser],
+      }),
+      {
+        type: 'user:signup',
+        summary: `New customer registered: ${newUser.first} ${newUser.last}`,
+      },
+    );
     saveSessionUserId(newUser.id);
     setSessionUserId(newUser.id);
     return newUser;
@@ -152,10 +189,16 @@ export default function App() {
       note: payload.note,
       createdAt: getTodayISO(),
     };
-    updateDB((prev) => ({
-      ...prev,
-      reservations: [...prev.reservations, newRes],
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        reservations: [...prev.reservations, newRes],
+      }),
+      {
+        type: 'reservation:created',
+        summary: `New reservation #${newRes.id} for ${vehicle.brand} ${vehicle.model}`,
+      },
+    );
     return newRes;
   };
 
@@ -170,59 +213,71 @@ export default function App() {
   }) => {
     const res = db.reservations.find((r) => r.id === payload.resId);
     if (!res || !currentUser) return;
-    updateDB((prev) => {
-      const existing = prev.payments.find((p) => p.resId === payload.resId);
-      if (existing) {
+    updateDB(
+      (prev) => {
+        const existing = prev.payments.find((p) => p.resId === payload.resId);
+        if (existing) {
+          return {
+            ...prev,
+            payments: prev.payments.map((p) =>
+              p.id === existing.id
+                ? {
+                    ...p,
+                    method: payload.method,
+                    accountName: payload.accountName,
+                    accountNumber: payload.accountNumber,
+                    ref: payload.ref,
+                    proofName: payload.proofName,
+                    proofDataUrl: payload.proofDataUrl,
+                    status: 'Pending',
+                    submittedAt: getTodayISO(),
+                  }
+                : p,
+            ),
+          };
+        }
+        const nextId = Math.max(0, ...prev.payments.map((p) => p.id)) + 1;
         return {
           ...prev,
-          payments: prev.payments.map((p) =>
-            p.id === existing.id
-              ? {
-                  ...p,
-                  method: payload.method,
-                  accountName: payload.accountName,
-                  accountNumber: payload.accountNumber,
-                  ref: payload.ref,
-                  proofName: payload.proofName,
-                  proofDataUrl: payload.proofDataUrl,
-                  status: 'Pending',
-                  submittedAt: getTodayISO(),
-                }
-              : p,
-          ),
+          payments: [
+            ...prev.payments,
+            {
+              id: nextId,
+              resId: payload.resId,
+              userId: currentUser.id,
+              method: payload.method,
+              accountName: payload.accountName,
+              accountNumber: payload.accountNumber,
+              ref: payload.ref,
+              amount: res.total,
+              status: 'Pending',
+              proofName: payload.proofName,
+              proofDataUrl: payload.proofDataUrl,
+              submittedAt: getTodayISO(),
+            },
+          ],
         };
-      }
-      const nextId = Math.max(0, ...prev.payments.map((p) => p.id)) + 1;
-      return {
-        ...prev,
-        payments: [
-          ...prev.payments,
-          {
-            id: nextId,
-            resId: payload.resId,
-            userId: currentUser.id,
-            method: payload.method,
-            accountName: payload.accountName,
-            accountNumber: payload.accountNumber,
-            ref: payload.ref,
-            amount: res.total,
-            status: 'Pending',
-            proofName: payload.proofName,
-            proofDataUrl: payload.proofDataUrl,
-            submittedAt: getTodayISO(),
-          },
-        ],
-      };
-    });
+      },
+      {
+        type: 'payment:submitted',
+        summary: `Payment proof submitted for reservation #${payload.resId}`,
+      },
+    );
   };
 
   const handleCancelReservation = (resId: number) => {
-    updateDB((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        r.id === resId ? { ...r, status: 'Cancelled' } : r,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        reservations: prev.reservations.map((r) =>
+          r.id === resId ? { ...r, status: 'Cancelled' } : r,
+        ),
+      }),
+      {
+        type: 'reservation:cancelled',
+        summary: `Reservation #${resId} cancelled by customer`,
+      },
+    );
   };
 
   const handleSubmitFeedback = (payload: {
@@ -234,39 +289,45 @@ export default function App() {
     withDriver: boolean;
   }) => {
     if (!currentUser) return;
-    updateDB((prev) => {
-      const nextId = Math.max(0, ...prev.feedbacks.map((f) => f.id)) + 1;
-      const nextFeedbacks = [
-        ...prev.feedbacks,
-        {
-          id: nextId,
-          reservationId: payload.reservationId,
-          vehicleId: payload.vehicleId,
-          userId: currentUser.id,
-          userName: `${currentUser.first} ${currentUser.last}`,
-          rating: payload.rating,
-          driverRating: payload.driverRating,
-          comment: payload.comment,
-          date: getTodayISO(),
-          withDriver: payload.withDriver,
-        },
-      ];
-      const vehicleRatings = nextFeedbacks.filter(
-        (f) => f.vehicleId === payload.vehicleId,
-      );
-      const avg =
-        vehicleRatings.reduce((sum, f) => sum + f.rating, 0) /
-        vehicleRatings.length;
-      return {
-        ...prev,
-        feedbacks: nextFeedbacks,
-        vehicles: prev.vehicles.map((v) =>
-          v.id === payload.vehicleId
-            ? { ...v, rating: Number(avg.toFixed(1)) }
-            : v,
-        ),
-      };
-    });
+    updateDB(
+      (prev) => {
+        const nextId = Math.max(0, ...prev.feedbacks.map((f) => f.id)) + 1;
+        const nextFeedbacks = [
+          ...prev.feedbacks,
+          {
+            id: nextId,
+            reservationId: payload.reservationId,
+            vehicleId: payload.vehicleId,
+            userId: currentUser.id,
+            userName: `${currentUser.first} ${currentUser.last}`,
+            rating: payload.rating,
+            driverRating: payload.driverRating,
+            comment: payload.comment,
+            date: getTodayISO(),
+            withDriver: payload.withDriver,
+          },
+        ];
+        const vehicleRatings = nextFeedbacks.filter(
+          (f) => f.vehicleId === payload.vehicleId,
+        );
+        const avg =
+          vehicleRatings.reduce((sum, f) => sum + f.rating, 0) /
+          vehicleRatings.length;
+        return {
+          ...prev,
+          feedbacks: nextFeedbacks,
+          vehicles: prev.vehicles.map((v) =>
+            v.id === payload.vehicleId
+              ? { ...v, rating: Number(avg.toFixed(1)) }
+              : v,
+          ),
+        };
+      },
+      {
+        type: 'feedback:created',
+        summary: `New ${payload.rating}-star review for reservation #${payload.reservationId}`,
+      },
+    );
   };
 
   const handleUpdateProfile = (updates: {
@@ -282,12 +343,18 @@ export default function App() {
     address?: string;
   }) => {
     if (!currentUser) return;
-    updateDB((prev) => ({
-      ...prev,
-      users: prev.users.map((u) =>
-        u.id === currentUser.id ? { ...u, ...updates } : u,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === currentUser.id ? { ...u, ...updates } : u,
+        ),
+      }),
+      {
+        type: 'user:updated',
+        summary: `${updates.first} ${updates.last} updated profile / driver's license details`,
+      },
+    );
   };
 
   const handleChangePassword = (currentPw: string, newPw: string): boolean => {
@@ -304,42 +371,60 @@ export default function App() {
   const handleSaveVehicle = (
     vehicleData: Omit<Vehicle, 'id'> & { id?: number },
   ) => {
-    updateDB((prev) => {
-      if (vehicleData.id) {
+    updateDB(
+      (prev) => {
+        if (vehicleData.id) {
+          return {
+            ...prev,
+            vehicles: prev.vehicles.map((v) =>
+              v.id === vehicleData.id ? { ...v, ...vehicleData, id: v.id } : v,
+            ),
+          };
+        }
+        const nextId = Math.max(0, ...prev.vehicles.map((v) => v.id)) + 1;
         return {
           ...prev,
-          vehicles: prev.vehicles.map((v) =>
-            v.id === vehicleData.id ? { ...v, ...vehicleData, id: v.id } : v,
-          ),
+          vehicles: [...prev.vehicles, { ...vehicleData, id: nextId }],
         };
-      }
-      const nextId = Math.max(0, ...prev.vehicles.map((v) => v.id)) + 1;
-      return {
-        ...prev,
-        vehicles: [...prev.vehicles, { ...vehicleData, id: nextId }],
-      };
-    });
+      },
+      {
+        type: vehicleData.id ? 'vehicle:updated' : 'vehicle:created',
+        summary: `${vehicleData.id ? 'Updated' : 'Listed'} ${vehicleData.brand} ${vehicleData.model}`,
+      },
+    );
   };
 
   const handleDeleteVehicle = (vehicleId: number) => {
-    updateDB((prev) => ({
-      ...prev,
-      vehicles: prev.vehicles.filter((v) => v.id !== vehicleId),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.filter((v) => v.id !== vehicleId),
+      }),
+      {
+        type: 'vehicle:deleted',
+        summary: `Vehicle #${vehicleId} removed from fleet`,
+      },
+    );
   };
 
   const handleToggleVehicleAvailability = (vehicleId: number) => {
-    updateDB((prev) => ({
-      ...prev,
-      vehicles: prev.vehicles.map((v) =>
-        v.id === vehicleId
-          ? {
-              ...v,
-              available: v.available === 'Available' ? 'Unavailable' : 'Available',
-            }
-          : v,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        vehicles: prev.vehicles.map((v) =>
+          v.id === vehicleId
+            ? {
+                ...v,
+                available: v.available === 'Available' ? 'Unavailable' : 'Available',
+              }
+            : v,
+        ),
+      }),
+      {
+        type: 'vehicle:toggled',
+        summary: `Updated vehicle #${vehicleId} availability`,
+      },
+    );
   };
 
   const handleUpdateReservationStatus = (
@@ -347,26 +432,38 @@ export default function App() {
     status: ReservationStatus,
     adminNote?: string,
   ) => {
-    updateDB((prev) => ({
-      ...prev,
-      reservations: prev.reservations.map((r) =>
-        r.id === resId
-          ? { ...r, status, adminNote: adminNote ?? r.adminNote }
-          : r,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        reservations: prev.reservations.map((r) =>
+          r.id === resId
+            ? { ...r, status, adminNote: adminNote ?? r.adminNote }
+            : r,
+        ),
+      }),
+      {
+        type: 'reservation:updated',
+        summary: `Reservation #${resId} marked ${status}`,
+      },
+    );
   };
 
   const handleUpdatePaymentStatus = (
     paymentId: number,
     status: PaymentStatus,
   ) => {
-    updateDB((prev) => ({
-      ...prev,
-      payments: prev.payments.map((p) =>
-        p.id === paymentId ? { ...p, status } : p,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        payments: prev.payments.map((p) =>
+          p.id === paymentId ? { ...p, status } : p,
+        ),
+      }),
+      {
+        type: 'payment:updated',
+        summary: `Payment #${paymentId} marked ${status}`,
+      },
+    );
   };
 
   const handleUpdateCustomerBan = (
@@ -375,26 +472,38 @@ export default function App() {
     banReason?: string,
     banRemarks?: string,
   ) => {
-    updateDB((prev) => ({
-      ...prev,
-      users: prev.users.map((u) =>
-        u.id === userId ? { ...u, banned, banReason, banRemarks } : u,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === userId ? { ...u, banned, banReason, banRemarks } : u,
+        ),
+      }),
+      {
+        type: 'customer:updated',
+        summary: `Customer #${userId} ${banned ? 'banned' : 'restored'}`,
+      },
+    );
   };
 
   const handleVerifyCustomerLicense = (
     userId: number,
     status: 'Verified' | 'Pending',
   ) => {
-    updateDB((prev) => ({
-      ...prev,
-      users: prev.users.map((u) =>
-        u.id === userId
-          ? { ...u, licenseStatus: status, verified: status === 'Verified' }
-          : u,
-      ),
-    }));
+    updateDB(
+      (prev) => ({
+        ...prev,
+        users: prev.users.map((u) =>
+          u.id === userId
+            ? { ...u, licenseStatus: status, verified: status === 'Verified' }
+            : u,
+        ),
+      }),
+      {
+        type: 'customer:license',
+        summary: `Customer #${userId} driver's license marked ${status}`,
+      },
+    );
   };
 
   // Route matching
@@ -495,6 +604,8 @@ export default function App() {
           users={db.users}
           reservations={db.reservations}
           payments={db.payments}
+          liveNotice={liveNotice}
+          onDismissNotice={() => setLiveNotice(null)}
           onNavigate={navigate}
           onLogout={handleLogout}
           onSaveVehicle={handleSaveVehicle}

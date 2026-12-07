@@ -20,6 +20,7 @@ import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';
 import { ScrollReveal } from '../components/ScrollReveal';
+import { ThemedDatePicker } from '../components/ThemedDatePicker';
 
 interface HomePageProps {
   vehicles: Vehicle[];
@@ -333,19 +334,20 @@ export function HomePage({
               >
                 Pickup date
               </label>
-              <input
+              <ThemedDatePicker
                 id="hero-start"
-                type="date"
                 min={today}
                 value={pickupDate}
-                onChange={(e) => {
-                  setPickupDate(e.target.value);
-                  if (returnDate && e.target.value > returnDate) {
-                    setReturnDate(e.target.value);
+                rangeStart={pickupDate}
+                rangeEnd={returnDate}
+                placeholder="Choose pickup"
+                onChange={(next) => {
+                  setPickupDate(next);
+                  if (returnDate && next && next > returnDate) {
+                    setReturnDate(next);
                   }
                   setPage(1);
                 }}
-                className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm text-[#1C1F26]"
               />
             </div>
 
@@ -356,16 +358,17 @@ export function HomePage({
               >
                 Return date
               </label>
-              <input
+              <ThemedDatePicker
                 id="hero-end"
-                type="date"
                 min={pickupDate || today}
                 value={returnDate}
-                onChange={(e) => {
-                  setReturnDate(e.target.value);
+                rangeStart={pickupDate}
+                rangeEnd={returnDate}
+                placeholder="Choose return"
+                onChange={(next) => {
+                  setReturnDate(next);
                   setPage(1);
                 }}
-                className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm text-[#1C1F26]"
               />
             </div>
 

@@ -5,6 +5,13 @@ export type FuelType = 'Gasoline' | 'Diesel' | 'Electric' | 'Hybrid';
 export type VehicleCategory = 'Sedan' | 'SUV' | 'MPV' | 'Van' | 'Hatchback';
 export type AvailabilityStatus = 'Available' | 'Unavailable';
 
+export interface VehicleGallery {
+  front?: string;
+  side?: string;
+  rear?: string;
+  interior?: string;
+}
+
 export interface Vehicle {
   id: number;
   brand: string;
@@ -25,6 +32,7 @@ export interface Vehicle {
   driverRate: number;
   blocked: string[];
   imageUrl?: string;
+  gallery?: VehicleGallery;
 }
 
 export interface User {

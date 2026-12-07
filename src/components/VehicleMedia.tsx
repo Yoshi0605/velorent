@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { VehicleCategory } from '../types';
 
 interface VehicleMediaProps {
@@ -8,6 +8,7 @@ interface VehicleMediaProps {
   model: string;
   type: VehicleCategory;
   className?: string;
+  emptyLabel?: string;
 }
 
 export function VehicleMedia({
@@ -17,8 +18,13 @@ export function VehicleMedia({
   model,
   type,
   className = 'h-48 w-full',
+  emptyLabel,
 }: VehicleMediaProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (src && !failed) {
     return (
@@ -66,7 +72,7 @@ export function VehicleMedia({
         <circle cx="158" cy="58" r="6" fill="#E6E8EE" />
       </svg>
       <span className="mt-1 text-xs font-medium text-[#5B606B]">
-        {brand} {model} · {type}
+        {emptyLabel || `${brand} ${model} · ${type}`}
       </span>
     </div>
   );

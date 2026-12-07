@@ -1,8 +1,14 @@
+import { useState } from 'react';
+import { PolicyModal, PolicyTab } from './PolicyModal';
+
 interface FooterProps {
   onNavigate: (path: string) => void;
 }
 
 export function Footer({ onNavigate }: FooterProps) {
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTab>('rental');
+
   const goSection = (id: string) => {
     onNavigate('/');
     setTimeout(() => {
@@ -129,9 +135,37 @@ export function Footer({ onNavigate }: FooterProps) {
 
         <div className="mt-10 flex flex-col gap-3 border-t border-[#262938] pt-6 text-xs text-[#858B9F] sm:flex-row sm:items-center sm:justify-between">
           <p>© {new Date().getFullYear()} VeloRent Metro Manila. All rights reserved.</p>
-          <p>LTO License Verification · Metro Manila Peer-to-Peer Rentals</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setPolicyTab('rental');
+                setPolicyOpen(true);
+              }}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              Rental Policies
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPolicyTab('privacy');
+                setPolicyOpen(true);
+              }}
+              className="hover:text-white transition-colors cursor-pointer"
+            >
+              Data Privacy Act (RA 10173)
+            </button>
+          </div>
         </div>
       </div>
+
+      <PolicyModal
+        open={policyOpen}
+        activeTab={policyTab}
+        onTabChange={setPolicyTab}
+        onClose={() => setPolicyOpen(false)}
+      />
     </footer>
   );
 }

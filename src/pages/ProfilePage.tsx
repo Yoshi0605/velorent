@@ -4,6 +4,7 @@ import { User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
+import { ThemedDatePicker } from '../components/ThemedDatePicker';
 
 interface ProfilePageProps {
   user: User | null;
@@ -242,11 +243,12 @@ export function ProfilePage({
                   <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Date of birth
                   </label>
-                  <input
-                    type="date"
+                  <ThemedDatePicker
                     value={dob}
-                    onChange={(e) => setDob(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                    max={new Date().toISOString().slice(0, 10)}
+                    yearRange={[1940, new Date().getFullYear()]}
+                    placeholder="Select birth date"
+                    onChange={setDob}
                   />
                 </div>
                 <div>
@@ -299,11 +301,12 @@ export function ProfilePage({
                     <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
                       Expiration date
                     </label>
-                    <input
-                      type="date"
+                    <ThemedDatePicker
+                      surface="white"
                       value={licenseExpiry}
-                      onChange={(e) => setLicenseExpiry(e.target.value)}
-                      className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                      yearRange={[new Date().getFullYear() - 2, new Date().getFullYear() + 15]}
+                      placeholder="Select expiry"
+                      onChange={setLicenseExpiry}
                     />
                   </div>
                 </div>
