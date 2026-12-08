@@ -1,0 +1,539 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Trusted owner/administrator role record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "serverCreatedAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "Customer or admin profile synced in Firestore (never stores raw passwords).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numericId": {
+          "type": "number"
+        },
+        "first": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "last": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "license": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "licenseExpiry": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "licenseFileName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "licenseDataUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "licenseStatus": {
+          "type": "string",
+          "enum": ["Verified", "Pending", "Not uploaded"]
+        },
+        "dob": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer", "admin"]
+        },
+        "banned": {
+          "type": "boolean"
+        },
+        "banReason": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "banRemarks": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "registeredAt": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "numericId",
+        "first",
+        "last",
+        "email",
+        "phone",
+        "license",
+        "role",
+        "banned",
+        "verified",
+        "registeredAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "Vehicle": {
+      "title": "Vehicle",
+      "description": "Fleet listing visible in public catalog with up to 4 compressed perspective images.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "number"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brand": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "number"
+        },
+        "type": {
+          "type": "string",
+          "enum": ["Sedan", "SUV", "MPV", "Van", "Hatchback"]
+        },
+        "color": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "plateNumber": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "seats": {
+          "type": "number"
+        },
+        "trans": {
+          "type": "string",
+          "enum": ["Automatic", "Manual"]
+        },
+        "fuel": {
+          "type": "string",
+          "enum": ["Gasoline", "Diesel", "Electric", "Hybrid"]
+        },
+        "rate": {
+          "type": "number"
+        },
+        "rating": {
+          "type": "number"
+        },
+        "available": {
+          "type": "string",
+          "enum": ["Available", "Unavailable"]
+        },
+        "hub": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "withDriverAvailable": {
+          "type": "boolean"
+        },
+        "driverRate": {
+          "type": "number"
+        },
+        "blocked": {
+          "type": "array"
+        },
+        "imageUrl": {
+          "type": "string",
+          "maxLength": 350000
+        },
+        "gallery": {
+          "type": "object",
+          "properties": {
+            "front": { "type": "string", "maxLength": 350000 },
+            "side": { "type": "string", "maxLength": 350000 },
+            "rear": { "type": "string", "maxLength": 350000 },
+            "interior": { "type": "string", "maxLength": 350000 }
+          }
+        },
+        "serverCreatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "brand",
+        "model",
+        "year",
+        "type",
+        "color",
+        "plateNumber",
+        "seats",
+        "trans",
+        "fuel",
+        "rate",
+        "rating",
+        "available",
+        "hub",
+        "description",
+        "withDriverAvailable",
+        "driverRate",
+        "blocked",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "Reservation": {
+      "title": "Reservation",
+      "description": "Customer vehicle reservation record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "userId": { "type": "number" },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": { "type": "number" },
+        "vehicleDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "start": { "type": "string", "maxLength": 20 },
+        "end": { "type": "string", "maxLength": 20 },
+        "pickupHub": { "type": "string", "maxLength": 120 },
+        "withDriver": { "type": "boolean" },
+        "driverFeeTotal": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Unconfirmed", "Approved", "Ongoing", "Completed", "Rejected", "Cancelled"]
+        },
+        "total": { "type": "number" },
+        "note": { "type": "string", "maxLength": 800 },
+        "adminNote": { "type": "string", "maxLength": 800 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "maxLength": 20 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "userId",
+        "ownerUid",
+        "vehicleId",
+        "vehicleDocId",
+        "start",
+        "end",
+        "pickupHub",
+        "withDriver",
+        "driverFeeTotal",
+        "status",
+        "total",
+        "note",
+        "createdAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "AvailabilitySlot": {
+      "title": "AvailabilitySlot",
+      "description": "PII-free reservation schedule mirror used to block overlapping dates in real time.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "vehicleId": { "type": "number" },
+        "vehicleDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "start": { "type": "string", "maxLength": 20 },
+        "end": { "type": "string", "maxLength": 20 },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Unconfirmed", "Approved", "Ongoing", "Completed", "Rejected", "Cancelled"]
+        },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "vehicleId",
+        "vehicleDocId",
+        "ownerUid",
+        "start",
+        "end",
+        "status",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Customer payment submission and owner verification record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "resId": { "type": "number" },
+        "reservationDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": { "type": "number" },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "method": {
+          "type": "string",
+          "enum": ["E-wallet", "Credit/Debit Card", "Bank transfer"]
+        },
+        "accountName": { "type": "string", "maxLength": 120 },
+        "accountNumber": { "type": "string", "maxLength": 60 },
+        "ref": { "type": "string", "maxLength": 120 },
+        "amount": { "type": "number" },
+        "status": {
+          "type": "string",
+          "enum": ["Verified", "Pending", "Rejected", "Refunded"]
+        },
+        "proofName": { "type": "string", "maxLength": 180 },
+        "proofDataUrl": { "type": "string", "maxLength": 350000 },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "refundStatus": {
+          "type": "string",
+          "enum": ["None", "Processing", "Refunded"]
+        },
+        "refundAmount": { "type": "number" },
+        "refundRef": { "type": "string", "maxLength": 80 },
+        "refundedAt": { "type": "string", "maxLength": 20 },
+        "submittedAt": { "type": "string", "maxLength": 20 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "resId",
+        "reservationDocId",
+        "userId",
+        "ownerUid",
+        "method",
+        "ref",
+        "amount",
+        "status",
+        "submittedAt",
+        "serverCreatedAt",
+        "updatedAt"
+      ]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Public rental review linked to a customer reservation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "number" },
+        "reservationId": { "type": "number" },
+        "reservationDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "vehicleId": { "type": "number" },
+        "vehicleDocId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": { "type": "number" },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": { "type": "string", "maxLength": 120 },
+        "rating": { "type": "number" },
+        "driverRating": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 1000 },
+        "date": { "type": "string", "maxLength": 20 },
+        "withDriver": { "type": "boolean" },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "reservationId",
+        "reservationDocId",
+        "vehicleId",
+        "vehicleDocId",
+        "userId",
+        "ownerUid",
+        "userName",
+        "rating",
+        "comment",
+        "date",
+        "withDriver",
+        "serverCreatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "Real-time booking, payment, refund, and license status update alerts.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "recipientUserId": { "type": "number" },
+        "recipientRole": {
+          "type": "string",
+          "enum": ["customer", "admin"]
+        },
+        "senderUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "reason": { "type": "string", "maxLength": 500 },
+        "refundAmount": { "type": "number" },
+        "kind": {
+          "type": "string",
+          "enum": ["approved", "rejected", "refunded", "payment", "booking", "license", "info"]
+        },
+        "link": { "type": "string", "maxLength": 160 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "serverCreatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "recipientRole",
+        "senderUid",
+        "title",
+        "message",
+        "kind",
+        "link",
+        "read",
+        "createdAt",
+        "serverCreatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Authorized admin role records."
+    },
+    "/users/{userUid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private customer and admin profiles keyed by Firebase Auth UID."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/Vehicle" },
+      "description": "Public fleet listings managed by admins."
+    },
+    "/reservations/{resId}": {
+      "schema": { "$ref": "#/entities/Reservation" },
+      "description": "Private customer reservations visible to owner and admins."
+    },
+    "/availability/{resId}": {
+      "schema": { "$ref": "#/entities/AvailabilitySlot" },
+      "description": "Publicly readable non-PII date schedule mirror synced atomically with reservations."
+    },
+    "/payments/{payId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Private payment proofs visible to payer and admins."
+    },
+    "/feedbacks/{fbId}": {
+      "schema": { "$ref": "#/entities/Feedback" },
+      "description": "Public vehicle reviews submitted by verified renters."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "Status update notifications scoped to recipient customer or admin."
+    }
+  }
+}

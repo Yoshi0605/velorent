@@ -33,10 +33,12 @@ export interface Vehicle {
   blocked: string[];
   imageUrl?: string;
   gallery?: VehicleGallery;
+  ownerUid?: string;
 }
 
 export interface User {
   id: number;
+  uid?: string;
   first: string;
   last: string;
   email: string;
@@ -69,6 +71,7 @@ export type ReservationStatus =
 export interface Reservation {
   id: number;
   userId: number;
+  ownerUid?: string;
   vehicleId: number;
   start: string;
   end: string;
@@ -79,16 +82,27 @@ export interface Reservation {
   total: number;
   note: string;
   adminNote?: string;
+  rejectionReason?: string;
   createdAt: string;
 }
 
+export interface AvailabilitySlot {
+  id: number;
+  vehicleId: number;
+  start: string;
+  end: string;
+  status: ReservationStatus;
+  ownerUid?: string;
+}
+
 export type PaymentMethod = 'E-wallet' | 'Credit/Debit Card' | 'Bank transfer';
-export type PaymentStatus = 'Verified' | 'Pending' | 'Rejected';
+export type PaymentStatus = 'Verified' | 'Pending' | 'Rejected' | 'Refunded';
 
 export interface Payment {
   id: number;
   resId: number;
   userId: number;
+  ownerUid?: string;
   method: PaymentMethod;
   accountName?: string;
   accountNumber?: string;
@@ -97,6 +111,11 @@ export interface Payment {
   status: PaymentStatus;
   proofName?: string;
   proofDataUrl?: string;
+  rejectionReason?: string;
+  refundStatus?: 'None' | 'Processing' | 'Refunded';
+  refundAmount?: number;
+  refundRef?: string;
+  refundedAt?: string;
   submittedAt: string;
 }
 
@@ -105,6 +124,7 @@ export interface Feedback {
   reservationId: number;
   vehicleId: number;
   userId: number;
+  ownerUid?: string;
   userName: string;
   rating: number;
   driverRating?: number;
@@ -113,10 +133,36 @@ export interface Feedback {
   withDriver: boolean;
 }
 
+export type NotificationKind =
+  | 'approved'
+  | 'rejected'
+  | 'refunded'
+  | 'payment'
+  | 'booking'
+  | 'license'
+  | 'info';
+
+export interface AppNotification {
+  id: string;
+  recipientUid?: string;
+  recipientUserId?: number;
+  recipientRole: 'customer' | 'admin';
+  senderUid?: string;
+  title: string;
+  message: string;
+  reason?: string;
+  refundAmount?: number;
+  kind: NotificationKind;
+  link: string;
+  read: boolean;
+  createdAt: string;
+}
+
 export interface VeloRentDB {
   vehicles: Vehicle[];
   users: User[];
   reservations: Reservation[];
   payments: Payment[];
   feedbacks: Feedback[];
+  notifications?: AppNotification[];
 }

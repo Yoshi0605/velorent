@@ -1,10 +1,12 @@
-import { useState } from 'react';
-import { ArrowLeft, CheckCircle2, UploadCloud } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, FileText, ShieldCheck, UploadCloud } from 'lucide-react';
 import { PaymentMethod, Reservation, User, Vehicle } from '../types';
 import { countDays, formatPeso } from '../store/velorentStore';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';
+import { PolicyModal, PolicyTab } from '../components/PolicyModal';
+import { compressImageFile } from '../utils/compressImage';
 
 interface CheckoutPageProps {
   reservationId: number;
@@ -56,10 +58,24 @@ export function CheckoutPage({
   const [proofName, setProofName] = useState('');
   const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(undefined);
   const [agreed, setAgreed] = useState(false);
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTab>('payment');
   const [errorMsg, setErrorMsg] = useState('');
   const [submitted, setSubmitted] = useState(false);
 
-  if (!user || !reservation || !vehicle) {
+  useEffect(() => {
+    if (!user) return;
+    setAccountName((prev) => prev || `${user.first} ${user.last}`.trim());
+    setAccountNumber((prev) => prev || user.phone || '');
+  }, [user]);
+
+  const isAuthorizedReservation =
+    Boolean(user && reservation) &&
+    (reservation!.userId === user!.id ||
+      (Boolean(user!.uid) && reservation!.ownerUid === user!.uid) ||
+      user!.role === 'admin');
+
+  if (!user || !reservation || !vehicle || !isAuthorizedReservation) {
     return (
       <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
         <div className="mx-auto max-w-6xl px-4 sm:px-6">
@@ -85,17 +101,16 @@ export function CheckoutPage({
   const days = countDays(reservation.start, reservation.end);
   const baseSubtotal = days * vehicle.rate;
 
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setProofName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setProofDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressImageFile(file, {
+      maxDimension: 1080,
+      quality: 0.78,
+    });
+    setProofDataUrl(compressed);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -169,7 +184,7 @@ export function CheckoutPage({
                 <div className="mt-6 flex flex-wrap gap-3">
                   <button
                     type="button"
-                    onClick={() => onNavigate('/bookings')}
+                    onClick={() => onNavigate(`/bookings?receipt=${reservation.id}`)}
                     className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
                   >
                     Track in My bookings
@@ -296,15 +311,85 @@ export function CheckoutPage({
                   </label>
                 </div>
 
-                <label className="flex cursor-pointer items-center gap-2.5 text-xs text-[#4A4F5A]">
+                {/* Rental Policy & Payment Terms summary inside Payment tab */}
+                <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 text-xs text-[#4A4F5A] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-[#1C1F26]">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#6B47E9]" />
+                      Rental Policy &amp; Payment Terms
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('payment');
+                        setPolicyOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                    >
+                      <FileText className="h-3.5 w-3.5" />
+                      Read full terms
+                    </button>
+                  </div>
+                  <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#5B606B]">
+                    <li>
+                      Submitted payments stay <strong>Pending</strong> until verified by the fleet owner against your reference number.
+                    </li>
+                    <li>
+                      If your reservation or payment is rejected, a clear reason and <strong>automatic full refund record</strong> will appear in My bookings.
+                    </li>
+                    <li>
+                      Vehicles require a verified LTO license on file before key handoff at the pickup hub.
+                    </li>
+                  </ul>
+                </div>
+
+                <div className="flex items-start gap-2.5 text-xs text-[#4A4F5A]">
                   <input
+                    id="pay-agree"
                     type="checkbox"
                     checked={agreed}
                     onChange={(e) => setAgreed(e.target.checked)}
-                    className="h-4 w-4 accent-[#6B47E9]"
+                    className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
                   />
-                  <span>I accept the VeloRent rental policies and payment verification terms</span>
-                </label>
+                  <span className="leading-relaxed">
+                    <label htmlFor="pay-agree" className="cursor-pointer">
+                      I accept the{' '}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('rental');
+                        setPolicyOpen(true);
+                      }}
+                      className="font-semibold text-[#6B47E9] underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      VeloRent Rental Policies
+                    </button>
+                    ,{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('payment');
+                        setPolicyOpen(true);
+                      }}
+                      className="font-semibold text-[#6B47E9] underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      Payment &amp; Refund Terms
+                    </button>
+                    , and{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('privacy');
+                        setPolicyOpen(true);
+                      }}
+                      className="font-semibold text-[#6B47E9] underline-offset-2 hover:underline cursor-pointer"
+                    >
+                      Data Privacy Notice (RA 10173)
+                    </button>
+                    .
+                  </span>
+                </div>
 
                 {errorMsg && (
                   <p role="alert" className="text-xs font-medium text-[#B3261E]">
@@ -393,6 +478,15 @@ export function CheckoutPage({
           </div>
         )}
       </div>
+
+      <PolicyModal
+        open={policyOpen}
+        activeTab={policyTab}
+        onTabChange={setPolicyTab}
+        onClose={() => setPolicyOpen(false)}
+        onAccept={() => setAgreed(true)}
+      />
+
       <Footer onNavigate={onNavigate} />
     </div>
   );

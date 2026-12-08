@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
-import { ShieldCheck, FileText, X } from 'lucide-react';
+import { CreditCard, FileText, ShieldCheck, X } from 'lucide-react';
 
-export type PolicyTab = 'rental' | 'privacy';
+export type PolicyTab = 'rental' | 'payment' | 'privacy';
 
 interface PolicyModalProps {
   open: boolean;
@@ -46,7 +46,7 @@ export function PolicyModal({
           <div>
             <p className="text-xs font-semibold text-[#6B47E9]">VeloRent Metro Manila</p>
             <h2 id="policy-modal-title" className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
-              Policies &amp; Data Privacy Notice
+              Policies, Payment Terms &amp; Privacy
             </h2>
           </div>
           <button
@@ -60,11 +60,11 @@ export function PolicyModal({
         </div>
 
         {/* Policy Tabs */}
-        <div className="flex gap-2 border-b border-[#ECEDF2] bg-[#F8F9FB] px-6 py-2.5">
+        <div className="flex flex-wrap gap-2 border-b border-[#ECEDF2] bg-[#F8F9FB] px-6 py-2.5">
           <button
             type="button"
             onClick={() => onTabChange('rental')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'rental'
                 ? 'bg-[#6B47E9] text-white'
                 : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
@@ -75,21 +75,33 @@ export function PolicyModal({
           </button>
           <button
             type="button"
+            onClick={() => onTabChange('payment')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              activeTab === 'payment'
+                ? 'bg-[#6B47E9] text-white'
+                : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
+            }`}
+          >
+            <CreditCard className="h-3.5 w-3.5" />
+            <span>Payment &amp; Refund Terms</span>
+          </button>
+          <button
+            type="button"
             onClick={() => onTabChange('privacy')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               activeTab === 'privacy'
                 ? 'bg-[#6B47E9] text-white'
                 : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5" />
-            <span>Data Privacy Act (RA 10173)</span>
+            <span>Data Privacy (RA 10173)</span>
           </button>
         </div>
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-[#4A4F5A] space-y-4">
-          {activeTab === 'rental' ? (
+          {activeTab === 'rental' && (
             <>
               <p className="text-xs text-[#5B606B]">
                 Effective for all peer-to-peer and fleet reservations managed through VeloRent across Metro Manila.
@@ -109,7 +121,7 @@ export function PolicyModal({
                   2. Reservations &amp; Payment Confirmation
                 </h3>
                 <p>
-                  Submitted bookings are held pending manual review of payment proof (E-wallet, bank transfer, or card reference). Reservations with invalid or unpaid proofs may be cancelled so dates remain open for other renters.
+                  Submitted bookings are held pending manual review of payment proof (E-wallet, bank transfer, or card reference). Reservations with invalid or unpaid proofs may be declined so dates remain open for other renters.
                 </p>
               </section>
 
@@ -131,7 +143,53 @@ export function PolicyModal({
                 </p>
               </section>
             </>
-          ) : (
+          )}
+
+          {activeTab === 'payment' && (
+            <>
+              <p className="text-xs text-[#5B606B]">
+                Clear payment verification, settlement, and automatic refund guidelines for VeloRent renters.
+              </p>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  1. Accepted Payment Channels
+                </h3>
+                <p>
+                  VeloRent accepts GCash/Maya E-wallets, InstaPay/PESONet bank transfers, and authorized card references. Always verify that the account name and total Peso amount match your reservation summary.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  2. Proof Submission &amp; Owner Verification
+                </h3>
+                <p>
+                  Upload a clear screenshot or receipt showing the reference number and date. The fleet owner reviews submitted proofs before releasing the vehicle for pickup.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  3. Rejected Bookings &amp; Automatic Refunds
+                </h3>
+                <p>
+                  If a paid reservation or payment proof is rejected by the owner, VeloRent automatically generates a full refund record with a unique refund reference number (<span className="font-mono-num">RFND-...</span>) and visible rejection reason in My bookings and your printable receipt.
+                </p>
+              </section>
+
+              <section className="space-y-1">
+                <h3 className="font-display text-sm font-bold text-[#1C1F26]">
+                  4. Resubmitting Corrected Payment Proof
+                </h3>
+                <p>
+                  If only your payment screenshot was rejected (for example, blurred receipt or mismatched reference) while your reservation remains active, you may upload a corrected proof directly from My bookings.
+                </p>
+              </section>
+            </>
+          )}
+
+          {activeTab === 'privacy' && (
             <>
               <p className="text-xs text-[#5B606B]">
                 In compliance with the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong> and its Implementing Rules and Regulations.

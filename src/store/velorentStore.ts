@@ -1,7 +1,46 @@
 import { VeloRentDB, Vehicle, User, Reservation, Payment, Feedback } from '../types';
 
-export const STORE_KEY = 'velorent_db_v4';
-export const SESSION_KEY = 'velorent_session_v4';
+export const STORE_KEY = 'velorent_db_v5';
+export const SESSION_KEY = 'velorent_session_v5';
+
+export interface DemoAccountPreset {
+  key: 'customer' | 'admin';
+  label: string;
+  first: string;
+  last: string;
+  email: string;
+  password: string;
+  phone: string;
+  license: string;
+  licenseExpiry?: string;
+  role: 'customer' | 'admin';
+}
+
+export const DEMO_SIGNIN_PRESETS: DemoAccountPreset[] = [
+  {
+    key: 'customer',
+    label: 'Demo Customer',
+    first: 'Marco',
+    last: 'Santos',
+    email: 'renter.demo@velorent.ph',
+    password: 'VeloDemo123!',
+    phone: '0917 842 1904',
+    license: 'N02-24-482910',
+    licenseExpiry: '2029-10-15',
+    role: 'customer',
+  },
+  {
+    key: 'admin',
+    label: 'Demo Owner / Admin',
+    first: 'Elena',
+    last: 'Reyes',
+    email: 'owner.demo@velorent.ph',
+    password: 'VeloOwner123!',
+    phone: '0917 842 1905',
+    license: 'OWNER-ADMIN-01',
+    role: 'admin',
+  },
+];
 
 export const METRO_MANILA_HUBS = [
   'Makati CBD (Ayala Ave)',
@@ -25,6 +64,15 @@ export function formatPeso(amount: number): string {
 export function getTodayISO(): string {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+export function getOneYearLaterISO(): string {
+  const d = new Date();
+  const target = new Date(d.getFullYear() + 1, d.getMonth(), d.getDate());
+  if (target.getMonth() !== d.getMonth()) {
+    return toISO(new Date(d.getFullYear() + 1, d.getMonth() + 1, 0));
+  }
+  return toISO(target);
 }
 
 export function toISO(d: Date): string {
@@ -53,57 +101,37 @@ export function expandDateRange(start: string, end: string): string[] {
 }
 
 export function createSeedData(): VeloRentDB {
-  // Fleet starts empty so the owner can add their own vehicles via Owner Portal.
+  // Accounts, vehicles, and bookings start clean with no hardcoded pre-seeded users.
   const vehicles: Vehicle[] = [];
-
-  const users: User[] = [
-    {
-      id: 1,
-      first: 'Dana',
-      last: 'Cruz',
-      email: 'demo@velorent.ph',
-      password: 'demo1234',
-      phone: '09175550101',
-      license: 'N01-23-000412',
-      licenseExpiry: '2029-05-14',
-      licenseFileName: 'lto_license_dana_cruz.jpg',
-      licenseStatus: 'Verified',
-      dob: '1997-05-14',
-      address: 'Legazpi Village, Makati City, Metro Manila',
-      role: 'customer',
-      banned: false,
-      verified: true,
-      registeredAt: '2026-08-12',
-    },
-    {
-      id: 2,
-      first: 'Admin',
-      last: 'VeloRent',
-      email: 'admin@velorent.ph',
-      password: 'admin1234',
-      phone: '09175550000',
-      license: 'OWNER-ADMIN-01',
-      role: 'admin',
-      banned: false,
-      verified: true,
-      registeredAt: '2026-01-01',
-    },
-  ];
-
+  const users: User[] = [];
   const reservations: Reservation[] = [];
   const payments: Payment[] = [];
   const feedbacks: Feedback[] = [];
+  const notifications: VeloRentDB['notifications'] = [];
 
-  return { vehicles, users, reservations, payments, feedbacks };
+  return { vehicles, users, reservations, payments, feedbacks, notifications };
+}
+
+export function clearLegacySeedStorage(): void {
+  try {
+    localStorage.removeItem('velorent_db_v4');
+    localStorage.removeItem('velorent_session_v4');
+  } catch {
+    // ignore storage access failure
+  }
 }
 
 export function loadDB(): VeloRentDB {
+  clearLegacySeedStorage();
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as VeloRentDB;
       if (parsed && Array.isArray(parsed.vehicles) && Array.isArray(parsed.users)) {
-        return parsed;
+        return {
+          ...parsed,
+          notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+        };
       }
     }
   } catch {
@@ -114,22 +142,35 @@ export function loadDB(): VeloRentDB {
   return seed;
 }
 
-export function saveDB(db: VeloRentDB): void {
-  localStorage.setItem(STORE_KEY, JSON.stringify(db));
+export function saveDB(db: VeloRentDB): boolean {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(db));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function loadSessionUserId(): number | null {
-  const val = localStorage.getItem(SESSION_KEY);
-  if (!val) return null;
-  const parsed = Number(val);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  try {
+    const val = localStorage.getItem(SESSION_KEY);
+    if (!val) return null;
+    const parsed = Number(val);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export function saveSessionUserId(userId: number | null): void {
-  if (userId === null) {
-    localStorage.removeItem(SESSION_KEY);
-  } else {
-    localStorage.setItem(SESSION_KEY, String(userId));
+  try {
+    if (userId === null) {
+      localStorage.removeItem(SESSION_KEY);
+    } else {
+      localStorage.setItem(SESSION_KEY, String(userId));
+    }
+  } catch {
+    // ignore session persistence failure
   }
 }
 

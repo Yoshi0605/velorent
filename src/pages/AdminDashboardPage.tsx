@@ -5,6 +5,7 @@ import {
   CalendarClock,
   CreditCard,
   Users,
+  UserCog,
   ArrowLeft,
   Plus,
   Trash2,
@@ -12,6 +13,9 @@ import {
   LogOut,
   Search,
   ShieldCheck,
+  Lock,
+  CheckCircle2,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import {
@@ -30,9 +34,22 @@ import {
   countDays,
   expandDateRange,
   formatPeso,
+  getTodayISO,
 } from '../store/velorentStore';
 import { VehicleMedia } from '../components/VehicleMedia';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
+import { NotificationBell } from '../components/NotificationBell';
+import { PasswordInput } from '../components/PasswordInput';
+import { FIREBASE_AUTH_PROVIDERS_URL } from '../firebase';
+import { compressImageFile } from '../utils/compressImage';
+
+export type AdminTab =
+  | 'overview'
+  | 'vehicles'
+  | 'reservations'
+  | 'payments'
+  | 'customers'
+  | 'account';
 
 interface AdminDashboardPageProps {
   user: User | null;
@@ -40,8 +57,15 @@ interface AdminDashboardPageProps {
   users: User[];
   reservations: Reservation[];
   payments: Payment[];
+  initialTab?: AdminTab;
+  initialRecordId?: number | null;
+  deepLinkTick?: number;
   liveNotice?: { type: string; summary: string; at: string } | null;
   onDismissNotice?: () => void;
+  isCloudConnected?: boolean;
+  authSyncTip?: { message: string; showProvidersLink?: boolean } | null;
+  onDismissAuthSyncTip?: () => void;
+  onConnectGoogleCloud?: () => Promise<User | null>;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSaveVehicle: (vehicle: Omit<Vehicle, 'id'> & { id?: number }) => void;
@@ -51,8 +75,13 @@ interface AdminDashboardPageProps {
     resId: number,
     status: ReservationStatus,
     adminNote?: string,
+    rejectionReason?: string,
   ) => void;
-  onUpdatePaymentStatus: (paymentId: number, status: PaymentStatus) => void;
+  onUpdatePaymentStatus: (
+    paymentId: number,
+    status: PaymentStatus,
+    rejectionReason?: string,
+  ) => void;
   onUpdateCustomerBan: (
     userId: number,
     banned: boolean,
@@ -60,9 +89,21 @@ interface AdminDashboardPageProps {
     banRemarks?: string,
   ) => void;
   onVerifyCustomerLicense: (userId: number, status: 'Verified' | 'Pending') => void;
+  onUpdateProfile: (updates: {
+    first: string;
+    last: string;
+    phone: string;
+    license: string;
+    licenseExpiry?: string;
+    licenseFileName?: string;
+    licenseDataUrl?: string;
+    licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
+    dob?: string;
+    address?: string;
+  }) => void;
+  onChangePassword: (currentPw: string, newPw: string) => Promise<boolean>;
+  onUpdateUserRole?: (userId: number, role: 'admin' | 'customer') => void;
 }
-
-type AdminTab = 'overview' | 'vehicles' | 'reservations' | 'payments' | 'customers';
 
 export function AdminDashboardPage({
   user,
@@ -70,8 +111,15 @@ export function AdminDashboardPage({
   users,
   reservations,
   payments,
+  initialTab,
+  initialRecordId,
+  deepLinkTick = 0,
   liveNotice,
   onDismissNotice,
+  isCloudConnected = false,
+  authSyncTip,
+  onDismissAuthSyncTip,
+  onConnectGoogleCloud,
   onNavigate,
   onLogout,
   onSaveVehicle,
@@ -81,14 +129,20 @@ export function AdminDashboardPage({
   onUpdatePaymentStatus,
   onUpdateCustomerBan,
   onVerifyCustomerLicense,
+  onUpdateProfile,
+  onChangePassword,
+  onUpdateUserRole,
 }: AdminDashboardPageProps) {
-  const [tab, setTab] = useState<AdminTab>('overview');
+  const [tab, setTab] = useState<AdminTab>(initialTab || 'overview');
   const [period, setPeriod] = useState<'month' | 'all'>('all');
 
   // Vehicles filters + CRUD
   const [vehSearch, setVehSearch] = useState('');
   const [vehAvailFilter, setVehAvailFilter] = useState<'All' | 'Available' | 'Unavailable'>('All');
   const [editingVehicle, setEditingVehicle] = useState<Partial<Vehicle> | null>(null);
+  const [uploadingAngles, setUploadingAngles] = useState<
+    Partial<Record<'front' | 'side' | 'rear' | 'interior', boolean>>
+  >({});
   const [blockFrom, setBlockFrom] = useState('');
   const [blockTo, setBlockTo] = useState('');
 
@@ -99,6 +153,8 @@ export function AdminDashboardPage({
     reservations[0]?.id ?? null,
   );
   const [resNoteDraft, setResNoteDraft] = useState('');
+  const [rejectingResId, setRejectingResId] = useState<number | null>(null);
+  const [resRejectReason, setResRejectReason] = useState('Vehicle under scheduled maintenance');
 
   // Payments master-detail
   const [paySearch, setPaySearch] = useState('');
@@ -106,6 +162,8 @@ export function AdminDashboardPage({
   const [selectedPayId, setSelectedPayId] = useState<number | null>(
     payments[0]?.id ?? null,
   );
+  const [rejectingPayId, setRejectingPayId] = useState<number | null>(null);
+  const [payRejectReason, setPayRejectReason] = useState('Invalid or mismatched payment reference');
 
   // Customers master-detail
   const [custSearch, setCustSearch] = useState('');
@@ -116,6 +174,20 @@ export function AdminDashboardPage({
   const [banReason, setBanReason] = useState('Late return');
   const [banRemarks, setBanRemarks] = useState('');
 
+  // Logged-in Owner / Admin credential editor
+  const [admFirst, setAdmFirst] = useState(user?.first || '');
+  const [admLast, setAdmLast] = useState(user?.last || '');
+  const [admPhone, setAdmPhone] = useState(user?.phone || '');
+  const [admAddress, setAdmAddress] = useState(user?.address || 'Metro Manila Hub');
+  const [admLicense, setAdmLicense] = useState(user?.license || 'OWNER-ADMIN');
+  const [admSavedMsg, setAdmSavedMsg] = useState('');
+  const [admCurPw, setAdmCurPw] = useState('');
+  const [admNewPw, setAdmNewPw] = useState('');
+  const [admConfPw, setAdmConfPw] = useState('');
+  const [admPwErr, setAdmPwErr] = useState('');
+  const [admPwMsg, setAdmPwMsg] = useState('');
+  const [admPwBusy, setAdmPwBusy] = useState(false);
+
   // Admin "View" popup inspector for allowed customer credentials, reservations & payments
   const [detailModal, setDetailModal] = useState<
     | { kind: 'reservation'; id: number }
@@ -123,6 +195,50 @@ export function AdminDashboardPage({
     | { kind: 'customer'; id: number }
     | null
   >(null);
+
+  useEffect(() => {
+    if (initialTab) {
+      setTab(initialTab);
+    }
+    if (initialRecordId) {
+      if (initialTab === 'reservations') {
+        setResFilter('All');
+        setResSearch('');
+        setSelectedResId(initialRecordId);
+        const matched = reservations.find((r) => r.id === initialRecordId);
+        setResNoteDraft(matched?.adminNote || '');
+        setDetailModal({ kind: 'reservation', id: initialRecordId });
+      } else if (initialTab === 'payments') {
+        setPayFilter('All');
+        setPaySearch('');
+        setSelectedPayId(initialRecordId);
+        setDetailModal({ kind: 'payment', id: initialRecordId });
+      } else if (initialTab === 'customers') {
+        setCustFilter('All');
+        setCustSearch('');
+        setSelectedCustId(initialRecordId);
+        setDetailModal({ kind: 'customer', id: initialRecordId });
+      }
+    }
+  }, [initialTab, initialRecordId, deepLinkTick]);
+
+  useEffect(() => {
+    if (!user) return;
+    setAdmFirst(user.first);
+    setAdmLast(user.last);
+    setAdmPhone(user.phone);
+    setAdmAddress(user.address || 'Metro Manila Hub');
+    setAdmLicense(user.license || 'OWNER-ADMIN');
+  }, [user]);
+
+  useEffect(() => {
+    setRejectingResId(null);
+    setResNoteDraft('');
+  }, [selectedResId]);
+
+  useEffect(() => {
+    setRejectingPayId(null);
+  }, [selectedPayId]);
 
   useEffect(() => {
     if (!detailModal) return;
@@ -133,15 +249,17 @@ export function AdminDashboardPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [detailModal]);
 
+  const currentMonthKey = getTodayISO().slice(0, 7);
+
   const scopedReservations = useMemo(() => {
     if (period === 'all') return reservations;
-    return reservations.filter((r) => r.start.startsWith('2026-12'));
-  }, [reservations, period]);
+    return reservations.filter((r) => r.start.startsWith(currentMonthKey));
+  }, [reservations, period, currentMonthKey]);
 
   const scopedPayments = useMemo(() => {
     if (period === 'all') return payments;
-    return payments.filter((p) => p.submittedAt.startsWith('2026-12'));
-  }, [payments, period]);
+    return payments.filter((p) => p.submittedAt.startsWith(currentMonthKey));
+  }, [payments, period, currentMonthKey]);
 
   const dashboardStats = useMemo(() => {
     const avail = vehicles.filter((v) => v.available === 'Available').length;
@@ -165,12 +283,13 @@ export function AdminDashboardPage({
   }, [vehicles, scopedReservations, scopedPayments]);
 
   const monthlyRevenue = useMemo(() => {
-    const months = [
-      { key: '2026-09', label: 'Sep' },
-      { key: '2026-10', label: 'Oct' },
-      { key: '2026-11', label: 'Nov' },
-      { key: '2026-12', label: 'Dec' },
-    ];
+    const now = new Date();
+    const months = Array.from({ length: 4 }, (_, idx) => {
+      const dt = new Date(now.getFullYear(), now.getMonth() - (3 - idx), 1);
+      const key = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      const label = dt.toLocaleDateString('en-US', { month: 'short' });
+      return { key, label };
+    });
     return months.map((m) => {
       const rev = payments
         .filter((p) => p.status === 'Verified' && p.submittedAt.startsWith(m.key))
@@ -200,14 +319,29 @@ export function AdminDashboardPage({
           <p className="text-xs font-semibold text-[#6B47E9]">Owner &amp; Admin Portal</p>
           <h1 className="font-display mt-1 text-2xl font-extrabold">Admin sign-in required</h1>
           <p className="mt-2 text-sm text-[#5B606B]">
-            Log in with an owner/admin account (e.g.{' '}
-            <span className="font-mono-num">admin@velorent.ph</span>) to manage fleet listings, approve reservations, and verify payment proofs.
+            Log in with an owner/admin account or sign in with Google to manage fleet listings, approve reservations, and verify payment proofs.
           </p>
+          {authSyncTip && (
+            <div className="mt-4 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-left text-xs text-[#4A4F5A]">
+              {authSyncTip.message}
+            </div>
+          )}
           <div className="mt-6 flex flex-wrap justify-center gap-3">
+            {onConnectGoogleCloud && (
+              <button
+                type="button"
+                onClick={() => {
+                  void onConnectGoogleCloud();
+                }}
+                className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+              >
+                Sign in with Google
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onNavigate('/login')}
-              className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+              className="h-10 rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] cursor-pointer"
             >
               Go to login
             </button>
@@ -284,8 +418,9 @@ export function AdminDashboardPage({
       blocked: editingVehicle.blocked || [],
       imageUrl: coverImage,
       gallery: {
-        ...editingVehicle.gallery,
-        front: coverImage,
+        side: editingVehicle.gallery?.side,
+        rear: editingVehicle.gallery?.rear,
+        interior: editingVehicle.gallery?.interior,
       },
     });
     setEditingVehicle(null);
@@ -307,28 +442,39 @@ export function AdminDashboardPage({
   ) => {
     setEditingVehicle((prev) => {
       if (!prev) return prev;
-      const nextGallery = { ...(prev.gallery || {}), [angle]: value };
+      if (angle === 'front') {
+        const { front: _omit, ...restGallery } = prev.gallery || {};
+        return {
+          ...prev,
+          imageUrl: value,
+          gallery: restGallery,
+        };
+      }
       return {
         ...prev,
-        imageUrl: angle === 'front' ? value : prev.imageUrl,
-        gallery: nextGallery,
+        gallery: { ...(prev.gallery || {}), [angle]: value },
       };
     });
   };
 
-  const handleVehicleImageUpload = (
+  const handleVehicleImageUpload = async (
     angle: 'front' | 'side' | 'rear' | 'interior',
     e: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file || !editingVehicle) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        handleVehicleAngleImage(angle, reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    setUploadingAngles((prev) => ({ ...prev, [angle]: true }));
+    try {
+      const compressed = await compressImageFile(file, {
+        maxDimension: 860,
+        quality: 0.76,
+        maxDataUrlLength: 180_000,
+      });
+      handleVehicleAngleImage(angle, compressed);
+    } finally {
+      setUploadingAngles((prev) => ({ ...prev, [angle]: false }));
+    }
   };
 
   const navItems: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
@@ -337,7 +483,55 @@ export function AdminDashboardPage({
     { id: 'reservations', label: 'Reservations', icon: CalendarClock },
     { id: 'payments', label: 'Payments', icon: CreditCard },
     { id: 'customers', label: 'Customers', icon: Users },
+    { id: 'account', label: 'My Account', icon: UserCog },
   ];
+
+  const handleAdminProfileSave = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!admFirst.trim() || !admLast.trim()) return;
+    onUpdateProfile({
+      first: admFirst.trim(),
+      last: admLast.trim(),
+      phone: admPhone.trim() || '0917 555 0000',
+      license: admLicense.trim().toUpperCase() || 'OWNER-ADMIN',
+      licenseStatus: isCloudConnected
+        ? 'Verified'
+        : user?.licenseStatus === 'Verified'
+        ? 'Verified'
+        : 'Pending',
+      address: admAddress.trim() || 'Metro Manila Hub',
+    });
+    setAdmSavedMsg('Owner credentials saved and synced.');
+    window.setTimeout(() => setAdmSavedMsg(''), 3500);
+  };
+
+  const handleAdminPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdmPwErr('');
+    setAdmPwMsg('');
+    if (admNewPw.length < 8) {
+      setAdmPwErr('New password must be at least 8 characters.');
+      return;
+    }
+    if (admNewPw !== admConfPw) {
+      setAdmPwErr('New passwords do not match.');
+      return;
+    }
+    setAdmPwBusy(true);
+    try {
+      const ok = await onChangePassword(admCurPw, admNewPw);
+      if (!ok) {
+        setAdmPwErr('Current password is incorrect (or re-login required for cloud change).');
+        return;
+      }
+      setAdmCurPw('');
+      setAdmNewPw('');
+      setAdmConfPw('');
+      setAdmPwMsg('Admin password updated and synced.');
+    } finally {
+      setAdmPwBusy(false);
+    }
+  };
 
   const statusColor = (status: string) => {
     if (
@@ -348,6 +542,9 @@ export function AdminDashboardPage({
       status === 'Active'
     ) {
       return 'text-[#1E6B34]';
+    }
+    if (status === 'Refunded') {
+      return 'text-[#6B47E9]';
     }
     if (status === 'Pending' || status === 'Unconfirmed' || status === 'Ongoing') {
       return 'text-[#B45309]';
@@ -405,7 +602,7 @@ export function AdminDashboardPage({
     null;
 
   const filteredCustomers = users
-    .filter((u) => u.role === 'customer')
+    .filter((u) => u.id !== user.id)
     .filter((c) => {
       const q = custSearch.trim().toLowerCase();
       const matchText =
@@ -426,8 +623,14 @@ export function AdminDashboardPage({
     .filter((p) => p.status === 'Verified')
     .reduce((sum, p) => sum + p.amount, 0);
 
+  const totalRefunded = payments
+    .filter((p) => p.refundStatus === 'Refunded' || p.status === 'Refunded')
+    .reduce((sum, p) => sum + (p.refundAmount ?? p.amount), 0);
+
+  const ownerFullName = `${user.first} ${user.last}`.trim() || 'Fleet Owner';
+
   return (
-    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26] lg:grid lg:grid-cols-[248px_1fr]">
+    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26] lg:grid lg:grid-cols-[256px_1fr]">
       {/* Sidebar */}
       <aside className="flex flex-col border-b border-[#E2E5EC] bg-white p-5 lg:min-h-screen lg:border-r lg:border-b-0">
         <div className="flex items-center justify-between">
@@ -438,10 +641,22 @@ export function AdminDashboardPage({
           >
             <span className="text-[#6B47E9]">Velo</span>Rent
           </button>
-          <span className="text-xs font-semibold text-[#5B606B]">Admin</span>
+          <span className="text-xs font-semibold text-[#6B47E9]">Owner Portal</span>
         </div>
 
-        <nav className="mt-6 flex flex-wrap gap-1.5 lg:flex-col" aria-label="Owner dashboard navigation">
+        <button
+          type="button"
+          onClick={() => setTab('account')}
+          className="mt-4 w-full rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] px-3.5 py-2.5 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+        >
+          <p className="truncate text-xs font-bold text-[#1C1F26]">{ownerFullName}</p>
+          <p className="truncate text-[11px] text-[#5B606B]">{user.email}</p>
+          <p className="mt-0.5 text-[11px] font-semibold text-[#6B47E9]">
+            Edit owner profile &rarr;
+          </p>
+        </button>
+
+        <nav className="mt-5 flex flex-wrap gap-1.5 lg:flex-col" aria-label="Owner dashboard navigation">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -488,49 +703,108 @@ export function AdminDashboardPage({
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DDE0E7] pb-5">
           <div>
             <p className="text-xs font-semibold text-[#6B47E9]">
-              VeloRent Admin / {navItems.find((i) => i.id === tab)?.label}
+              {ownerFullName} / {navItems.find((i) => i.id === tab)?.label}
             </p>
             <h1 className="font-display mt-1 text-2xl font-extrabold tracking-tight">
               {tab === 'overview' && 'Dashboard'}
               {tab === 'vehicles' && 'Vehicle management'}
               {tab === 'reservations' && 'Reservation management'}
               {tab === 'payments' && 'Payment management'}
-              {tab === 'customers' && 'Customer management'}
+              {tab === 'customers' && 'Customer & user accounts'}
+              {tab === 'account' && 'Owner credentials & sync'}
             </h1>
           </div>
 
-          {tab === 'overview' && (
-            <select
-              aria-label="Dashboard period"
-              value={period}
-              onChange={(e) => setPeriod(e.target.value as 'month' | 'all')}
-              className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold"
-            >
-              <option value="all">Period: All time</option>
-              <option value="month">Period: This month (Dec 2026)</option>
-            </select>
-          )}
+          <div className="flex flex-wrap items-center gap-3">
+            {tab === 'overview' && (
+              <select
+                aria-label="Dashboard period"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value as 'month' | 'all')}
+                className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold"
+              >
+                <option value="all">Period: All time</option>
+                <option value="month">Period: This month (Dec 2026)</option>
+              </select>
+            )}
 
-          {tab === 'vehicles' && !editingVehicle && (
+            {tab === 'vehicles' && !editingVehicle && (
+              <button
+                type="button"
+                onClick={openNewVehicleForm}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add vehicle</span>
+              </button>
+            )}
+
+            {tab === 'payments' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="rounded-xl border border-[#E2E5EC] bg-white px-4 py-2 text-xs">
+                  Total received:{' '}
+                  <strong className="font-mono-num text-sm text-[#1C1F26]">
+                    {formatPeso(totalVerifiedReceived)}
+                  </strong>
+                </div>
+                {totalRefunded > 0 && (
+                  <div className="rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2 text-xs text-[#5935D6]">
+                    Refunded:{' '}
+                    <strong className="font-mono-num text-sm">
+                      {formatPeso(totalRefunded)}
+                    </strong>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <NotificationBell onNavigate={onNavigate} />
+          </div>
+        </header>
+
+        {authSyncTip && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs text-[#1C1F26]">
+            <span>
+              {authSyncTip.message}{' '}
+              {authSyncTip.showProvidersLink && (
+                <a
+                  href={FIREBASE_AUTH_PROVIDERS_URL}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-semibold text-[#6B47E9] underline"
+                >
+                  Open Firebase Auth Providers &rarr;
+                </a>
+              )}
+            </span>
+            {onDismissAuthSyncTip && (
+              <button
+                type="button"
+                onClick={onDismissAuthSyncTip}
+                className="font-semibold text-[#5B606B] hover:text-[#1C1F26] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        )}
+
+        {!isCloudConnected && onConnectGoogleCloud && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#78350F]">
+            <span>
+              Using local browser storage only. Sign in with Google or enable Email/Password in Firebase Auth to sync changes across all devices on Vercel.
+            </span>
             <button
               type="button"
-              onClick={openNewVehicleForm}
-              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap cursor-pointer"
+              onClick={() => {
+                void onConnectGoogleCloud();
+              }}
+              className="h-8 rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
-              <span>Add vehicle</span>
+              Connect Google Cloud Sync
             </button>
-          )}
-
-          {tab === 'payments' && (
-            <div className="rounded-xl border border-[#E2E5EC] bg-white px-4 py-2 text-xs">
-              Total received:{' '}
-              <strong className="font-mono-num text-sm text-[#1C1F26]">
-                {formatPeso(totalVerifiedReceived)}
-              </strong>
-            </div>
-          )}
-        </header>
+          </div>
+        )}
 
         {liveNotice && (
           <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs text-[#1C1F26]">
@@ -811,11 +1085,13 @@ export function AdminDashboardPage({
                           </div>
                           <div className="mt-2.5 flex items-center gap-1.5">
                             <label className="inline-flex h-8 flex-1 cursor-pointer items-center justify-center rounded-lg bg-[#6B47E9] px-2 text-[11px] font-semibold text-white hover:bg-[#5935D6]">
-                              <span>Upload</span>
+                              <span>{uploadingAngles[slot.key] ? 'Optimizing...' : 'Upload'}</span>
                               <input
                                 type="file"
                                 accept="image/*"
-                                onChange={(e) => handleVehicleImageUpload(slot.key, e)}
+                                onChange={(e) => {
+                                  void handleVehicleImageUpload(slot.key, e);
+                                }}
                                 className="sr-only"
                               />
                             </label>
@@ -1090,9 +1366,12 @@ export function AdminDashboardPage({
                   </button>
                   <button
                     type="submit"
-                    className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                    disabled={Object.values(uploadingAngles).some(Boolean)}
+                    className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 cursor-pointer"
                   >
-                    Save vehicle
+                    {Object.values(uploadingAngles).some(Boolean)
+                      ? 'Processing photos...'
+                      : 'Save vehicle'}
                   </button>
                 </div>
               </form>
@@ -1393,57 +1672,195 @@ export function AdminDashboardPage({
                           </p>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5 pt-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateReservationStatus(activeRes.id, 'Approved', resNoteDraft)
-                            }
-                            className="h-10 rounded-lg bg-[#6B47E9] text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                          >
-                            Approve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onUpdateReservationStatus(activeRes.id, 'Rejected', resNoteDraft)
-                            }
-                            className="h-10 rounded-lg border border-[#F1C5C2] bg-white text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                          >
-                            Reject
-                          </button>
-                        </div>
+                        {(() => {
+                          const canDecide =
+                            activeRes.status === 'Pending' ||
+                            activeRes.status === 'Unconfirmed';
+                          const isRejectConfirmOpen = rejectingResId === activeRes.id;
 
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                            Update status
-                          </label>
-                          <select
-                            value={activeRes.status}
-                            onChange={(e) =>
-                              onUpdateReservationStatus(
-                                activeRes.id,
-                                e.target.value as ReservationStatus,
-                                resNoteDraft,
-                              )
-                            }
-                            className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
-                          >
-                            {[
-                              'Pending',
-                              'Unconfirmed',
-                              'Approved',
-                              'Ongoing',
-                              'Completed',
-                              'Rejected',
-                              'Cancelled',
-                            ].map((s) => (
-                              <option key={s} value={s}>
-                                {s}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
+                          return (
+                            <>
+                              {canDecide ? (
+                                <div className="space-y-3 pt-2">
+                                  <div className="grid grid-cols-2 gap-2.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRejectingResId(null);
+                                        onUpdateReservationStatus(
+                                          activeRes.id,
+                                          'Approved',
+                                          resNoteDraft,
+                                        );
+                                      }}
+                                      className="h-10 rounded-lg bg-[#6B47E9] text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                                    >
+                                      Approve
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setRejectingResId(
+                                          isRejectConfirmOpen ? null : activeRes.id,
+                                        );
+                                        setResRejectReason(
+                                          resNoteDraft.trim() ||
+                                            'Vehicle under scheduled maintenance',
+                                        );
+                                      }}
+                                      className="h-10 rounded-lg border border-[#F1C5C2] bg-white text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                                    >
+                                      Reject
+                                    </button>
+                                  </div>
+
+                                  {isRejectConfirmOpen && (
+                                    <div className="space-y-2.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs">
+                                      <p className="font-bold text-[#991B1B]">
+                                        Select or enter rejection reason
+                                      </p>
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {[
+                                          'Vehicle under scheduled maintenance',
+                                          'Invalid or unverified LTO license',
+                                          'Selected dates unavailable',
+                                          'Incomplete verification requirements',
+                                        ].map((preset) => (
+                                          <button
+                                            key={preset}
+                                            type="button"
+                                            onClick={() => setResRejectReason(preset)}
+                                            className={`rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                                              resRejectReason === preset
+                                                ? 'border-[#B3261E] bg-[#B3261E] text-white'
+                                                : 'border-[#F2C6C2] bg-white text-[#7F1D1D]'
+                                            }`}
+                                          >
+                                            {preset}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <textarea
+                                        rows={2}
+                                        value={resRejectReason}
+                                        onChange={(e) => setResRejectReason(e.target.value)}
+                                        placeholder="Write a clear reason visible to the customer..."
+                                        className="w-full rounded-lg border border-[#F2C6C2] bg-white p-2 text-xs text-[#1C1F26]"
+                                      />
+                                      {pay && pay.status !== 'Refunded' && (
+                                        <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5935D6]">
+                                          <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                                          <span>
+                                            Auto-refund of {formatPeso(pay.amount)} will be issued to customer.
+                                          </span>
+                                        </p>
+                                      )}
+                                      <div className="flex gap-2">
+                                        <button
+                                          type="button"
+                                          disabled={!resRejectReason.trim()}
+                                          onClick={() => {
+                                            onUpdateReservationStatus(
+                                              activeRes.id,
+                                              'Rejected',
+                                              resNoteDraft || resRejectReason,
+                                              resRejectReason.trim(),
+                                            );
+                                            setRejectingResId(null);
+                                          }}
+                                          className="h-9 flex-1 rounded-lg bg-[#B3261E] px-3 text-xs font-semibold text-white hover:bg-[#991B1B] disabled:opacity-50 cursor-pointer"
+                                        >
+                                          {pay && pay.status !== 'Refunded'
+                                            ? 'Confirm Reject & Auto-Refund'
+                                            : 'Confirm Rejection'}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => setRejectingResId(null)}
+                                          className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="space-y-2.5 pt-2">
+                                  <div className="flex items-center gap-2 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] px-3 py-2.5 text-xs">
+                                    <Lock className="h-3.5 w-3.5 shrink-0 text-[#5B606B]" />
+                                    <span className="font-semibold text-[#1C1F26]">
+                                      Decision finalized: {activeRes.status}
+                                    </span>
+                                  </div>
+
+                                  {activeRes.status === 'Rejected' && (
+                                    <div className="space-y-1.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]">
+                                      <p className="font-bold">Rejection reason</p>
+                                      <p>
+                                        {activeRes.rejectionReason ||
+                                          activeRes.adminNote ||
+                                          'Reservation declined by owner.'}
+                                      </p>
+                                      {pay?.refundStatus === 'Refunded' && (
+                                        <p className="mt-1 font-semibold text-[#5935D6]">
+                                          Refunded {formatPeso(pay.refundAmount ?? pay.amount)} ({pay.refundRef})
+                                        </p>
+                                      )}
+                                    </div>
+                                  )}
+
+                                  {activeRes.status === 'Approved' && (
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onUpdateReservationStatus(
+                                            activeRes.id,
+                                            'Ongoing',
+                                            resNoteDraft,
+                                          )
+                                        }
+                                        className="h-9 rounded-lg bg-[#1C1F26] text-xs font-semibold text-white hover:bg-[#2F3441] cursor-pointer"
+                                      >
+                                        Mark ongoing
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onUpdateReservationStatus(
+                                            activeRes.id,
+                                            'Completed',
+                                            resNoteDraft,
+                                          )
+                                        }
+                                        className="h-9 rounded-lg border border-[#1E6B34] bg-white text-xs font-semibold text-[#1E6B34] hover:bg-[#ECFDF3] cursor-pointer"
+                                      >
+                                        Mark completed
+                                      </button>
+                                    </div>
+                                  )}
+
+                                  {activeRes.status === 'Ongoing' && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onUpdateReservationStatus(
+                                          activeRes.id,
+                                          'Completed',
+                                          resNoteDraft,
+                                        )
+                                      }
+                                      className="h-9 w-full rounded-lg bg-[#1E6B34] text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
+                                    >
+                                      Mark trip completed
+                                    </button>
+                                  )}
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
 
                         <div>
                           <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
@@ -1451,7 +1868,7 @@ export function AdminDashboardPage({
                           </label>
                           <textarea
                             rows={2}
-                            placeholder="Reason for rejection or pickup instructions"
+                            placeholder="Pickup instructions or remarks"
                             value={resNoteDraft || activeRes.adminNote || ''}
                             onChange={(e) => setResNoteDraft(e.target.value)}
                             className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-2.5 text-xs"
@@ -1491,6 +1908,7 @@ export function AdminDashboardPage({
                 <option value="Pending">Pending</option>
                 <option value="Verified">Verified</option>
                 <option value="Rejected">Rejected</option>
+                <option value="Refunded">Refunded</option>
               </select>
             </div>
 
@@ -1618,42 +2036,130 @@ export function AdminDashboardPage({
                           )}
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => onUpdatePaymentStatus(activePay.id, 'Verified')}
-                            className="h-10 rounded-lg bg-[#6B47E9] text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                          >
-                            Verify payment
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onUpdatePaymentStatus(activePay.id, 'Rejected')}
-                            className="h-10 rounded-lg border border-[#F1C5C2] bg-white text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                          >
-                            Reject
-                          </button>
-                        </div>
+                        {activePay.status === 'Pending' ? (
+                          <div className="space-y-3">
+                            <div className="grid grid-cols-2 gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingPayId(null);
+                                  onUpdatePaymentStatus(activePay.id, 'Verified');
+                                }}
+                                className="h-10 rounded-lg bg-[#6B47E9] text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                              >
+                                Verify payment
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingPayId(
+                                    rejectingPayId === activePay.id ? null : activePay.id,
+                                  );
+                                  setPayRejectReason('Invalid or mismatched payment reference');
+                                }}
+                                className="h-10 rounded-lg border border-[#F1C5C2] bg-white text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                              >
+                                Reject &amp; Refund
+                              </button>
+                            </div>
 
-                        <div>
-                          <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                            Update status
-                          </label>
-                          <select
-                            value={activePay.status}
-                            onChange={(e) =>
-                              onUpdatePaymentStatus(
-                                activePay.id,
-                                e.target.value as PaymentStatus,
-                              )
-                            }
-                            className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
-                          >
-                            <option value="Pending">Pending</option>
-                            <option value="Verified">Verified</option>
-                            <option value="Rejected">Rejected</option>
-                          </select>
-                        </div>
+                            {rejectingPayId === activePay.id && (
+                              <div className="space-y-2.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs">
+                                <p className="font-bold text-[#991B1B]">
+                                  Payment rejection reason
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {[
+                                    'Invalid or mismatched payment reference',
+                                    'Unreadable proof screenshot',
+                                    'Amount paid does not match booking total',
+                                    'Duplicate or expired receipt',
+                                  ].map((preset) => (
+                                    <button
+                                      key={preset}
+                                      type="button"
+                                      onClick={() => setPayRejectReason(preset)}
+                                      className={`rounded-md border px-2 py-1 text-[11px] font-medium cursor-pointer ${
+                                        payRejectReason === preset
+                                          ? 'border-[#B3261E] bg-[#B3261E] text-white'
+                                          : 'border-[#F2C6C2] bg-white text-[#7F1D1D]'
+                                      }`}
+                                    >
+                                      {preset}
+                                    </button>
+                                  ))}
+                                </div>
+                                <textarea
+                                  rows={2}
+                                  value={payRejectReason}
+                                  onChange={(e) => setPayRejectReason(e.target.value)}
+                                  placeholder="Explain why payment proof was rejected..."
+                                  className="w-full rounded-lg border border-[#F2C6C2] bg-white p-2 text-xs text-[#1C1F26]"
+                                />
+                                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-[#5935D6]">
+                                  <RotateCcw className="h-3.5 w-3.5 shrink-0" />
+                                  <span>
+                                    Issues automatic refund record of {formatPeso(activePay.amount)}.
+                                  </span>
+                                </p>
+                                <div className="flex gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={!payRejectReason.trim()}
+                                    onClick={() => {
+                                      onUpdatePaymentStatus(
+                                        activePay.id,
+                                        'Rejected',
+                                        payRejectReason.trim(),
+                                      );
+                                      setRejectingPayId(null);
+                                    }}
+                                    className="h-9 flex-1 rounded-lg bg-[#B3261E] px-3 text-xs font-semibold text-white hover:bg-[#991B1B] disabled:opacity-50 cursor-pointer"
+                                  >
+                                    Confirm Reject &amp; Refund
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setRejectingPayId(null)}
+                                    className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            <div className="flex items-center gap-2 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] px-3 py-2.5 text-xs">
+                              {activePay.status === 'Verified' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#1E6B34]" />
+                              ) : (
+                                <Lock className="h-3.5 w-3.5 shrink-0 text-[#5B606B]" />
+                              )}
+                              <span className="font-semibold text-[#1C1F26]">
+                                Decision finalized: {activePay.status}
+                              </span>
+                            </div>
+
+                            {(activePay.status === 'Rejected' ||
+                              activePay.status === 'Refunded') && (
+                              <div className="space-y-1.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]">
+                                {activePay.rejectionReason && (
+                                  <p>
+                                    <strong>Reason:</strong> {activePay.rejectionReason}
+                                  </p>
+                                )}
+                                {activePay.refundStatus === 'Refunded' && (
+                                  <p className="font-semibold text-[#5935D6]">
+                                    Refunded {formatPeso(activePay.refundAmount ?? activePay.amount)} ·{' '}
+                                    {activePay.refundRef} ({activePay.refundedAt})
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     );
                   })()
@@ -1696,9 +2202,10 @@ export function AdminDashboardPage({
               <div className="overflow-x-auto rounded-2xl border border-[#E2E5EC] bg-white">
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
-                    <tr className="border-b border-[#E2E5EC] bg-[#F8F9FB] text-xs font-semibold text-[#5B606B]">
-                      <th className="px-4 py-3">Customer</th>
+                    <tr className="border-b border-[#E2E5EC] bg-[#F8F9FB] text-xs font-semibold text-[#5B606B] whitespace-nowrap">
+                      <th className="px-4 py-3">User</th>
                       <th className="px-4 py-3">Email</th>
+                      <th className="px-4 py-3">Role</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Details</th>
                     </tr>
@@ -1711,12 +2218,15 @@ export function AdminDashboardPage({
                           key={c.id}
                           className={selected ? 'bg-[#F5F2FF]' : 'hover:bg-[#F9FAFB]'}
                         >
-                          <td className="px-4 py-3 font-medium">
+                          <td className="px-4 py-3 font-medium whitespace-nowrap">
                             {c.first} {c.last}
                           </td>
                           <td className="px-4 py-3 text-xs text-[#5B606B]">{c.email}</td>
+                          <td className="px-4 py-3 text-xs font-semibold text-[#5B606B] whitespace-nowrap">
+                            {c.role === 'admin' ? 'Owner / Admin' : 'Customer'}
+                          </td>
                           <td
-                            className={`px-4 py-3 text-xs font-semibold ${statusColor(
+                            className={`px-4 py-3 text-xs font-semibold whitespace-nowrap ${statusColor(
                               c.banned ? 'Banned' : 'Active',
                             )}`}
                           >
@@ -1890,6 +2400,23 @@ export function AdminDashboardPage({
                           >
                             {activeCust.banned ? 'Restore customer access' : 'Ban customer'}
                           </button>
+
+                          {onUpdateUserRole && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onUpdateUserRole(
+                                  activeCust.id,
+                                  activeCust.role === 'admin' ? 'customer' : 'admin',
+                                )
+                              }
+                              className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                            >
+                              {activeCust.role === 'admin'
+                                ? 'Switch role to Customer'
+                                : 'Promote to Owner / Admin'}
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1898,6 +2425,193 @@ export function AdminDashboardPage({
                   <p className="text-sm text-[#5B606B]">No customer selected.</p>
                 )}
               </aside>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: OWNER / ADMIN ACCOUNT CREDENTIALS & SYNC */}
+        {tab === 'account' && (
+          <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
+            <form
+              onSubmit={handleAdminProfileSave}
+              className="rounded-2xl border border-[#E2E5EC] bg-white p-6 space-y-4"
+            >
+              <div>
+                <h2 className="font-display text-lg font-bold text-[#1C1F26]">
+                  Owner / Admin Credentials
+                </h2>
+                <p className="mt-1 text-xs text-[#5B606B]">
+                  Updates your owner display name across the portal, customer bookings, and synced cloud records.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="adm-first" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    First name
+                  </label>
+                  <input
+                    id="adm-first"
+                    required
+                    value={admFirst}
+                    onChange={(e) => setAdmFirst(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-last" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Last name
+                  </label>
+                  <input
+                    id="adm-last"
+                    required
+                    value={admLast}
+                    onChange={(e) => setAdmLast(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="adm-email" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Account email (read-only)
+                  </label>
+                  <input
+                    id="adm-email"
+                    disabled
+                    value={user.email}
+                    className="h-10 w-full rounded-lg border border-[#E2E5EC] bg-[#ECEDF2] px-3 text-sm text-[#5B606B]"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-phone" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Owner contact number
+                  </label>
+                  <input
+                    id="adm-phone"
+                    value={admPhone}
+                    onChange={(e) => setAdmPhone(e.target.value)}
+                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="adm-address" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Primary fleet hub / office address
+                </label>
+                <input
+                  id="adm-address"
+                  value={admAddress}
+                  onChange={(e) => setAdmAddress(e.target.value)}
+                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="adm-lic" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  Owner / Operator reference ID
+                </label>
+                <input
+                  id="adm-lic"
+                  value={admLicense}
+                  onChange={(e) => setAdmLicense(e.target.value)}
+                  className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                />
+              </div>
+
+              {admSavedMsg && (
+                <p className="text-xs font-semibold text-[#1E6B34]">{admSavedMsg}</p>
+              )}
+
+              <button
+                type="submit"
+                className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+              >
+                Save &amp; sync owner profile
+              </button>
+            </form>
+
+            <div className="space-y-6">
+              <form
+                onSubmit={(e) => void handleAdminPasswordSubmit(e)}
+                className="rounded-2xl border border-[#E2E5EC] bg-white p-6 space-y-4"
+              >
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#1C1F26]">
+                    Security &amp; Password
+                  </h2>
+                  <p className="mt-1 text-xs text-[#5B606B]">
+                    Change your login password (syncs to Firebase Auth for email/password accounts).
+                  </p>
+                </div>
+
+                <div>
+                  <label htmlFor="adm-cur-pw" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Current password
+                  </label>
+                  <PasswordInput
+                    id="adm-cur-pw"
+                    value={admCurPw}
+                    onChange={setAdmCurPw}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-new-pw" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    New password (min 8 chars)
+                  </label>
+                  <PasswordInput
+                    id="adm-new-pw"
+                    value={admNewPw}
+                    onChange={setAdmNewPw}
+                  />
+                </div>
+                <div>
+                  <label htmlFor="adm-conf-pw" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Confirm new password
+                  </label>
+                  <PasswordInput
+                    id="adm-conf-pw"
+                    value={admConfPw}
+                    onChange={setAdmConfPw}
+                  />
+                </div>
+
+                {admPwErr && <p className="text-xs text-[#B3261E]">{admPwErr}</p>}
+                {admPwMsg && <p className="text-xs font-semibold text-[#1E6B34]">{admPwMsg}</p>}
+
+                <button
+                  type="submit"
+                  disabled={admPwBusy}
+                  className="h-10 rounded-lg border border-[#1C1F26] bg-white px-5 text-sm font-semibold text-[#1C1F26] hover:bg-[#F8F9FB] disabled:opacity-60 cursor-pointer"
+                >
+                  {admPwBusy ? 'Updating...' : 'Update password'}
+                </button>
+              </form>
+
+              <div className="rounded-2xl border border-[#E2E5EC] bg-white p-6 space-y-2.5 text-xs">
+                <h3 className="font-display text-base font-bold text-[#1C1F26]">
+                  Real-time sync status
+                </h3>
+                <p className={isCloudConnected ? 'font-semibold text-[#1E6B34]' : 'font-semibold text-[#B45309]'}>
+                  {isCloudConnected
+                    ? 'Connected to Firebase Firestore (syncing live across all Vercel devices)'
+                    : 'Local browser storage mode (sign in with Google or enable Email/Password Auth for cross-device sync)'}
+                </p>
+                <p className="leading-relaxed text-[#5B606B]">
+                  To allow email/password accounts (including demo login and new owner signups) to sync across separate Vercel devices, make sure the{' '}
+                  <a
+                    href={FIREBASE_AUTH_PROVIDERS_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold text-[#6B47E9] underline"
+                  >
+                    Email/Password sign-in provider
+                  </a>{' '}
+                  is enabled in Firebase Authentication.
+                </p>
+              </div>
             </div>
           </div>
         )}
@@ -1917,7 +2631,23 @@ export function AdminDashboardPage({
           >
             {detailModal.kind === 'customer' && (() => {
               const cust = users.find((u) => u.id === detailModal.id);
-              if (!cust) return null;
+              if (!cust) {
+                return (
+                  <div className="p-6 text-center text-sm">
+                    <p className="font-bold text-[#1C1F26]">Customer record not found</p>
+                    <p className="mt-1 text-xs text-[#5B606B]">
+                      This account may no longer exist or belongs to another session.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="mt-4 h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                );
+              }
               const custRes = reservations.filter((r) => r.userId === cust.id);
               const completedCount = custRes.filter((r) => r.status === 'Completed').length;
 
@@ -2108,8 +2838,28 @@ export function AdminDashboardPage({
 
             {detailModal.kind === 'reservation' && (() => {
               const resItem = reservations.find((r) => r.id === detailModal.id);
-              if (!resItem) return null;
-              const cust = users.find((u) => u.id === resItem.userId);
+              if (!resItem) {
+                return (
+                  <div className="p-6 text-center text-sm">
+                    <p className="font-bold text-[#1C1F26]">Reservation #{detailModal.id} not found</p>
+                    <p className="mt-1 text-xs text-[#5B606B]">
+                      It may still be syncing or was created in a separate offline session.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="mt-4 h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                );
+              }
+              const cust = users.find(
+                (u) =>
+                  u.id === resItem.userId ||
+                  (Boolean(resItem.ownerUid) && u.uid === resItem.ownerUid),
+              );
               const veh = vehicles.find((v) => v.id === resItem.vehicleId);
               const pay = payments.find((p) => p.resId === resItem.id);
               const days = countDays(resItem.start, resItem.end);
@@ -2213,39 +2963,134 @@ export function AdminDashboardPage({
                       )}
                     </div>
 
-                    <div>
-                      <label className="mb-1 block font-semibold text-[#5B606B]">
-                        Note to customer
-                      </label>
-                      <textarea
-                        rows={2}
-                        placeholder="Pickup instructions or rejection reason"
-                        value={resNoteDraft || resItem.adminNote || ''}
-                        onChange={(e) => setResNoteDraft(e.target.value)}
-                        className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-2.5 text-xs"
-                      />
-                    </div>
+                    {resItem.status === 'Rejected' && (
+                      <div className="rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
+                        <p className="font-bold">Rejection reason</p>
+                        <p className="mt-1">
+                          {resItem.rejectionReason ||
+                            resItem.adminNote ||
+                            'Reservation declined by owner.'}
+                        </p>
+                        {pay?.refundStatus === 'Refunded' && (
+                          <p className="mt-1.5 font-semibold text-[#5935D6]">
+                            Auto-refund issued: {formatPeso(pay.refundAmount ?? pay.amount)} ({pay.refundRef})
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    {(resItem.status === 'Pending' || resItem.status === 'Unconfirmed') && (
+                      <>
+                        <div>
+                          <label className="mb-1 block font-semibold text-[#5B606B]">
+                            Note / rejection reason for customer
+                          </label>
+                          <textarea
+                            rows={2}
+                            placeholder="Pickup instructions or rejection reason"
+                            value={resNoteDraft || resItem.adminNote || ''}
+                            onChange={(e) => setResNoteDraft(e.target.value)}
+                            className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-2.5 text-xs"
+                          />
+                        </div>
+
+                        {rejectingResId === resItem.id && (
+                          <div className="space-y-2 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3 text-xs">
+                            <p className="font-bold text-[#991B1B]">Confirm rejection reason</p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {[
+                                'Vehicle under scheduled maintenance',
+                                'Invalid or unverified LTO license',
+                                'Selected dates unavailable',
+                              ].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() => setResRejectReason(preset)}
+                                  className={`rounded border px-2 py-1 text-[11px] cursor-pointer ${
+                                    resRejectReason === preset
+                                      ? 'border-[#B3261E] bg-[#B3261E] text-white'
+                                      : 'border-[#F2C6C2] bg-white text-[#7F1D1D]'
+                                  }`}
+                                >
+                                  {preset}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="text"
+                              value={resRejectReason}
+                              onChange={(e) => setResRejectReason(e.target.value)}
+                              className="h-9 w-full rounded-lg border border-[#F2C6C2] bg-white px-2.5 text-xs text-[#1C1F26]"
+                            />
+                            {pay && pay.status !== 'Refunded' && (
+                              <p className="font-semibold text-[#5935D6]">
+                                Auto-refund of {formatPeso(pay.amount)} will be processed immediately.
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateReservationStatus(resItem.id, 'Rejected', resNoteDraft)
-                      }
-                      className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateReservationStatus(resItem.id, 'Approved', resNoteDraft)
-                      }
-                      className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                    >
-                      Approve reservation
-                    </button>
+                    {resItem.status === 'Pending' || resItem.status === 'Unconfirmed' ? (
+                      <>
+                        {rejectingResId === resItem.id ? (
+                          <button
+                            type="button"
+                            disabled={!resRejectReason.trim()}
+                            onClick={() => {
+                              onUpdateReservationStatus(
+                                resItem.id,
+                                'Rejected',
+                                resNoteDraft || resRejectReason,
+                                resRejectReason.trim(),
+                              );
+                              setRejectingResId(null);
+                            }}
+                            className="h-9 rounded-lg bg-[#B3261E] px-4 text-xs font-semibold text-white hover:bg-[#991B1B] disabled:opacity-50 cursor-pointer"
+                          >
+                            {pay && pay.status !== 'Refunded'
+                              ? 'Confirm Reject & Auto-Refund'
+                              : 'Confirm Rejection'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingResId(resItem.id);
+                              setResRejectReason(
+                                resNoteDraft.trim() || 'Vehicle under scheduled maintenance',
+                              );
+                            }}
+                            className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            Reject
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingResId(null);
+                            onUpdateReservationStatus(
+                              resItem.id,
+                              'Approved',
+                              resNoteDraft,
+                            );
+                          }}
+                          className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                        >
+                          Approve reservation
+                        </button>
+                      </>
+                    ) : (
+                      <span className="mr-auto inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B606B]">
+                        <Lock className="h-3.5 w-3.5" />
+                        Decision finalized ({resItem.status})
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDetailModal(null)}
@@ -2260,8 +3105,28 @@ export function AdminDashboardPage({
 
             {detailModal.kind === 'payment' && (() => {
               const pay = payments.find((p) => p.id === detailModal.id);
-              if (!pay) return null;
-              const cust = users.find((u) => u.id === pay.userId);
+              if (!pay) {
+                return (
+                  <div className="p-6 text-center text-sm">
+                    <p className="font-bold text-[#1C1F26]">Payment #{detailModal.id} not found</p>
+                    <p className="mt-1 text-xs text-[#5B606B]">
+                      It may still be syncing or was created in a separate offline session.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setDetailModal(null)}
+                      className="mt-4 h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
+                    >
+                      Close
+                    </button>
+                  </div>
+                );
+              }
+              const cust = users.find(
+                (u) =>
+                  u.id === pay.userId ||
+                  (Boolean(pay.ownerUid) && u.uid === pay.ownerUid),
+              );
 
               return (
                 <>
@@ -2332,23 +3197,106 @@ export function AdminDashboardPage({
                         </p>
                       )}
                     </div>
+
+                    {pay.status === 'Pending' && rejectingPayId === pay.id && (
+                      <div className="space-y-2 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3 text-xs">
+                        <p className="font-bold text-[#991B1B]">Payment rejection reason</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {[
+                            'Invalid or mismatched payment reference',
+                            'Unreadable proof screenshot',
+                            'Amount paid does not match booking total',
+                          ].map((preset) => (
+                            <button
+                              key={preset}
+                              type="button"
+                              onClick={() => setPayRejectReason(preset)}
+                              className={`rounded border px-2 py-1 text-[11px] cursor-pointer ${
+                                payRejectReason === preset
+                                  ? 'border-[#B3261E] bg-[#B3261E] text-white'
+                                  : 'border-[#F2C6C2] bg-white text-[#7F1D1D]'
+                              }`}
+                            >
+                              {preset}
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          value={payRejectReason}
+                          onChange={(e) => setPayRejectReason(e.target.value)}
+                          className="h-9 w-full rounded-lg border border-[#F2C6C2] bg-white px-2.5 text-xs text-[#1C1F26]"
+                        />
+                        <p className="font-semibold text-[#5935D6]">
+                          Confirming automatically records a refund of {formatPeso(pay.amount)}.
+                        </p>
+                      </div>
+                    )}
+
+                    {(pay.status === 'Rejected' || pay.status === 'Refunded') && (
+                      <div className="space-y-1 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3 text-xs text-[#991B1B]">
+                        {pay.rejectionReason && (
+                          <p>
+                            <strong>Reason:</strong> {pay.rejectionReason}
+                          </p>
+                        )}
+                        {pay.refundStatus === 'Refunded' && (
+                          <p className="font-semibold text-[#5935D6]">
+                            Refund issued: {formatPeso(pay.refundAmount ?? pay.amount)} ({pay.refundRef})
+                          </p>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
-                    <button
-                      type="button"
-                      onClick={() => onUpdatePaymentStatus(pay.id, 'Rejected')}
-                      className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                    >
-                      Reject
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onUpdatePaymentStatus(pay.id, 'Verified')}
-                      className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                    >
-                      Verify payment
-                    </button>
+                    {pay.status === 'Pending' ? (
+                      <>
+                        {rejectingPayId === pay.id ? (
+                          <button
+                            type="button"
+                            disabled={!payRejectReason.trim()}
+                            onClick={() => {
+                              onUpdatePaymentStatus(
+                                pay.id,
+                                'Rejected',
+                                payRejectReason.trim(),
+                              );
+                              setRejectingPayId(null);
+                            }}
+                            className="h-9 rounded-lg bg-[#B3261E] px-4 text-xs font-semibold text-white hover:bg-[#991B1B] disabled:opacity-50 cursor-pointer"
+                          >
+                            Confirm Reject &amp; Refund
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRejectingPayId(pay.id);
+                              setPayRejectReason('Invalid or mismatched payment reference');
+                            }}
+                            className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-4 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            Reject &amp; Refund
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRejectingPayId(null);
+                            onUpdatePaymentStatus(pay.id, 'Verified');
+                          }}
+                          className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                        >
+                          Verify payment
+                        </button>
+                      </>
+                    ) : (
+                      <span className="mr-auto inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B606B]">
+                        <Lock className="h-3.5 w-3.5" />
+                        Decision finalized ({pay.status})
+                      </span>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDetailModal(null)}

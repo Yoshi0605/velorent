@@ -60,7 +60,7 @@ async function startServer() {
 
   let serverState = loadServerState();
 
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/realtime', (_req, res) => {
     res.json({ ws: true, version: serverState.version });

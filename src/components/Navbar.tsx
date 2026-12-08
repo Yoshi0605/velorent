@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
 import { User } from '../types';
+import { NotificationBell } from './NotificationBell';
 
 interface NavbarProps {
   user: User | null;
@@ -122,6 +123,7 @@ export function Navbar({
         <div className="hidden md:flex items-center gap-3 shrink-0">
           {user ? (
             <>
+              <NotificationBell onNavigate={handleLink} />
               <button
                 type="button"
                 onClick={() => handleLink(user.role === 'admin' ? '/admin' : '/profile')}
@@ -163,16 +165,19 @@ export function Navbar({
           )}
         </div>
 
-        {/* Mobile menu trigger */}
-        <button
-          type="button"
-          onClick={() => setMobileOpen((prev) => !prev)}
-          aria-expanded={mobileOpen}
-          aria-label="Toggle navigation menu"
-          className="flex h-10 w-10 items-center justify-center rounded-lg text-[#1C1F26] hover:bg-black/5 md:hidden"
-        >
-          {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
+        {/* Mobile menu & notification trigger */}
+        <div className="flex items-center gap-2 md:hidden">
+          {user && <NotificationBell onNavigate={handleLink} />}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((prev) => !prev)}
+            aria-expanded={mobileOpen}
+            aria-label="Toggle navigation menu"
+            className="flex h-10 w-10 items-center justify-center rounded-lg text-[#1C1F26] hover:bg-black/5"
+          >
+            {mobileOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+          </button>
+        </div>
       </header>
 
       {/* Mobile navigation drawer */}

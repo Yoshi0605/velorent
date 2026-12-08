@@ -1,13 +1,16 @@
-import { useState } from 'react';
-import { CheckCircle2, ShieldCheck, UploadCloud } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Info, ShieldCheck, UploadCloud } from 'lucide-react';
 import { User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
+import { PolicyModal, PolicyTab } from '../components/PolicyModal';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
+import { compressImageFile } from '../utils/compressImage';
 
 interface ProfilePageProps {
   user: User | null;
+  setupMode?: boolean;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onUpdateProfile: (updates: {
@@ -22,11 +25,12 @@ interface ProfilePageProps {
     dob?: string;
     address?: string;
   }) => void;
-  onChangePassword: (currentPw: string, newPw: string) => boolean;
+  onChangePassword: (currentPw: string, newPw: string) => Promise<boolean>;
 }
 
 export function ProfilePage({
   user,
+  setupMode = false,
   onNavigate,
   onLogout,
   onUpdateProfile,
@@ -43,12 +47,43 @@ export function ProfilePage({
   );
   const [dob, setDob] = useState(user?.dob || '');
   const [address, setAddress] = useState(user?.address || '');
+  const [consentAgreed, setConsentAgreed] = useState(Boolean(user?.phone && user?.license));
+  const [policyOpen, setPolicyOpen] = useState(false);
+  const [policyTab, setPolicyTab] = useState<PolicyTab>('rental');
+  const [formError, setFormError] = useState('');
   const [saved, setSaved] = useState(false);
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confPw, setConfPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setFirst(user.first || '');
+    setLast(user.last || '');
+    setPhone(user.phone || '');
+    setLicense(user.license || '');
+    setLicenseExpiry(user.licenseExpiry || '');
+    setLicenseFileName(user.licenseFileName || '');
+    setLicenseDataUrl(user.licenseDataUrl);
+    setDob(user.dob || '');
+    setAddress(user.address || '');
+    if (user.phone && user.license) {
+      setConsentAgreed(true);
+    }
+  }, [
+    user?.id,
+    user?.first,
+    user?.last,
+    user?.phone,
+    user?.license,
+    user?.licenseExpiry,
+    user?.licenseFileName,
+    user?.licenseDataUrl,
+    user?.dob,
+    user?.address,
+  ]);
 
   if (!user) {
     return (
@@ -70,22 +105,32 @@ export function ProfilePage({
     );
   }
 
-  const handleLicenseUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleLicenseUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setLicenseFileName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setLicenseDataUrl(reader.result);
-      }
-    };
-    reader.readAsDataURL(file);
+    const compressed = await compressImageFile(file, {
+      maxDimension: 1080,
+      quality: 0.78,
+    });
+    setLicenseDataUrl(compressed);
   };
+
+  const needsOnboarding =
+    user.role === 'customer' && (setupMode || !user.phone || !user.license);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!first.trim() || !last.trim() || !phone.trim() || !license.trim()) return;
+    setFormError('');
+    if (!first.trim() || !last.trim() || !phone.trim() || !license.trim()) {
+      setFormError("Please complete your name, contact number, and LTO driver's license number.");
+      return;
+    }
+    if (needsOnboarding && !consentAgreed) {
+      setFormError('Please review and accept the VeloRent Rental Policies and Data Privacy Notice.');
+      return;
+    }
 
     const licenseChanged =
       license.trim().toUpperCase() !== user.license ||
@@ -111,7 +156,7 @@ export function ProfilePage({
     setTimeout(() => setSaved(false), 3000);
   };
 
-  const handlePasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPw.length < 8) {
       setPwMsg({ ok: false, text: 'New password must be at least 8 characters.' });
@@ -121,7 +166,7 @@ export function ProfilePage({
       setPwMsg({ ok: false, text: 'New passwords do not match.' });
       return;
     }
-    const ok = onChangePassword(curPw, newPw);
+    const ok = await onChangePassword(curPw, newPw);
     if (!ok) {
       setPwMsg({ ok: false, text: 'Current password is incorrect.' });
       return;
@@ -129,7 +174,7 @@ export function ProfilePage({
     setCurPw('');
     setNewPw('');
     setConfPw('');
-    setPwMsg({ ok: true, text: 'Password updated successfully.' });
+    setPwMsg({ ok: true, text: 'Password updated and synced.' });
   };
 
   const initials = `${user.first[0] || ''}${user.last[0] || ''}`.toUpperCase();
@@ -143,6 +188,20 @@ export function ProfilePage({
         <h1 className="font-display mt-8 text-3xl font-extrabold tracking-tight text-[#1C1F26]">
           My profile
         </h1>
+
+        {needsOnboarding && (
+          <div className="mt-4 flex items-start gap-3 rounded-2xl border border-[#D8CEF9] bg-[#FAF8FF] p-4 text-xs text-[#1C1F26]">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#6B47E9]" />
+            <div className="space-y-1">
+              <p className="font-bold text-[#5935D6]">
+                Complete your renter registration (1 quick step)
+              </p>
+              <p className="text-[#4A4F5A]">
+                Because you signed in with Google, please add your contact number, LTO driver&apos;s license number, and accept the Rental Policies &amp; Data Privacy Notice before reserving a vehicle.
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[260px_1fr] lg:items-start">
           {/* Left Profile Summary Card */}
@@ -168,6 +227,15 @@ export function ProfilePage({
             </p>
 
             <div className="mt-6 flex w-full flex-col gap-2 border-t border-[#ECEDF2] pt-5 text-sm font-medium">
+              {user.role === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/admin')}
+                  className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                >
+                  Open Owner portal
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('/bookings')}
@@ -234,6 +302,7 @@ export function ProfilePage({
                   </label>
                   <input
                     required
+                    placeholder="0917 555 0123"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
@@ -342,12 +411,57 @@ export function ProfilePage({
                 </div>
               </div>
 
+              {needsOnboarding && (
+                <div className="mt-4 flex items-start gap-2.5 text-xs text-[#4A4F5A]">
+                  <input
+                    id="prof-agree"
+                    type="checkbox"
+                    checked={consentAgreed}
+                    onChange={(e) => setConsentAgreed(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
+                  />
+                  <span className="leading-relaxed">
+                    <label htmlFor="prof-agree" className="cursor-pointer">
+                      I agree to the{' '}
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('rental');
+                        setPolicyOpen(true);
+                      }}
+                      className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                    >
+                      VeloRent Rental Policies
+                    </button>{' '}
+                    and{' '}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPolicyTab('privacy');
+                        setPolicyOpen(true);
+                      }}
+                      className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                    >
+                      Data Privacy Notice (RA 10173)
+                    </button>
+                    .
+                  </span>
+                </div>
+              )}
+
+              {formError && (
+                <p role="alert" className="mt-3 text-xs font-medium text-[#B3261E]">
+                  {formError}
+                </p>
+              )}
+
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
                   {saved && (
                     <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#1E6B34]">
                       <CheckCircle2 className="h-4 w-4" />
-                      Changes saved.
+                      Changes saved &amp; synced.
                     </span>
                   )}
                 </div>
@@ -428,6 +542,15 @@ export function ProfilePage({
           </div>
         </div>
       </div>
+
+      <PolicyModal
+        open={policyOpen}
+        activeTab={policyTab}
+        onTabChange={setPolicyTab}
+        onClose={() => setPolicyOpen(false)}
+        onAccept={() => setConsentAgreed(true)}
+      />
+
       <Footer onNavigate={onNavigate} />
     </div>
   );

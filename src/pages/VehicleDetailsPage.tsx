@@ -5,6 +5,7 @@ import {
   METRO_MANILA_HUBS,
   countDays,
   formatPeso,
+  getOneYearLaterISO,
   getTodayISO,
   getVehicleBlockedRanges,
   hasDateConflict,
@@ -52,11 +53,27 @@ export function VehicleDetailsPage({
   onCreateReservation,
 }: VehicleDetailsPageProps) {
   const today = getTodayISO();
+  const maxBookingDate = getOneYearLaterISO();
+  const bookingYearRange: [number, number] = [
+    Number(today.slice(0, 4)),
+    Number(maxBookingDate.slice(0, 4)),
+  ];
   const vehicle = vehicles.find((v) => v.id === vehicleId);
 
+  const safeInitialStart =
+    initialStart && initialStart >= today && initialStart <= maxBookingDate
+      ? initialStart
+      : '';
+  const safeInitialEnd =
+    initialEnd &&
+    initialEnd >= (safeInitialStart || today) &&
+    initialEnd <= maxBookingDate
+      ? initialEnd
+      : '';
+
   const [angle, setAngle] = useState<GalleryAngle>('Front');
-  const [start, setStart] = useState(initialStart);
-  const [end, setEnd] = useState(initialEnd);
+  const [start, setStart] = useState(safeInitialStart);
+  const [end, setEnd] = useState(safeInitialEnd);
   const [pickupHub, setPickupHub] = useState(vehicle?.hub || METRO_MANILA_HUBS[0]);
   const [withDriver, setWithDriver] = useState(
     Boolean(initialDriver && vehicle?.withDriverAvailable),
@@ -135,6 +152,10 @@ export function VehicleDetailsPage({
     }
     if (start < today) {
       setErrorMsg('Pick-up date cannot be in the past.');
+      return;
+    }
+    if (start > maxBookingDate || end > maxBookingDate) {
+      setErrorMsg(`Booking dates can only be scheduled up to 1 year in advance (through ${maxBookingDate}).`);
       return;
     }
     if (end < start) {
@@ -258,9 +279,20 @@ export function VehicleDetailsPage({
                   </span>
                 </div>
                 <p className="mt-1.5 text-sm text-[#5B606B] tabular-nums">
-                  ★ {vehicle.rating.toFixed(1)} ({vehicleFeedbacks.length}{' '}
-                  {vehicleFeedbacks.length === 1 ? 'review' : 'reviews'}) · {vehicle.type} ·{' '}
-                  {vehicle.color}
+                  {(() => {
+                    const liveRating =
+                      vehicleFeedbacks.length > 0
+                        ? vehicleFeedbacks.reduce((s, f) => s + f.rating, 0) /
+                          vehicleFeedbacks.length
+                        : vehicle.rating;
+                    return (
+                      <>
+                        ★ {liveRating.toFixed(1)} ({vehicleFeedbacks.length}{' '}
+                        {vehicleFeedbacks.length === 1 ? 'review' : 'reviews'}) · {vehicle.type} ·{' '}
+                        {vehicle.color}
+                      </>
+                    );
+                  })()}
                 </p>
                 <p className="mt-3 text-sm leading-relaxed text-[#4A4F5A]">
                   {vehicle.description}
@@ -366,10 +398,12 @@ export function VehicleDetailsPage({
                   <ThemedDatePicker
                     id="book-start"
                     min={today}
+                    max={maxBookingDate}
+                    yearRange={bookingYearRange}
                     value={start}
                     rangeStart={start}
                     rangeEnd={end}
-                    blockedDates={calendarDays.filter((d) => d.isBooked).map((d) => d.iso)}
+                    blockedRanges={blockedRanges}
                     placeholder="Select pick-up"
                     onChange={(next) => {
                       setStart(next);
@@ -387,11 +421,13 @@ export function VehicleDetailsPage({
                   </label>
                   <ThemedDatePicker
                     id="book-end"
-                    min={start || today}
+                    min={start && start >= today ? start : today}
+                    max={maxBookingDate}
+                    yearRange={bookingYearRange}
                     value={end}
                     rangeStart={start}
                     rangeEnd={end}
-                    blockedDates={calendarDays.filter((d) => d.isBooked).map((d) => d.iso)}
+                    blockedRanges={blockedRanges}
                     placeholder="Select return"
                     onChange={(next) => {
                       setEnd(next);

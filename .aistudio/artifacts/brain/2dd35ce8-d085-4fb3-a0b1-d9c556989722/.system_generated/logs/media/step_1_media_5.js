@@ -1,5 +1,0 @@
-const me=Auth.user();if(!me||me.role!=='admin')location.href='../login.html';else{
-const db=Store.load(),n=(a,f)=>a.filter(f).length,st=s=>n(db.reservations,r=>r.status===s);
-const paid=db.payments.filter(p=>p.status==='Verified').reduce((t,p)=>t+p.amount,0);
-$('#stats').innerHTML=[['Registered vehicles',db.vehicles.length],['Available',n(db.vehicles,x=>x.available==='Available')],['Unavailable',n(db.vehicles,x=>x.available!=='Available')],['Pending reservations',st('Pending')],['Unconfirmed',st('Unconfirmed')],['Completed',st('Completed')],['Payments received',peso(paid)]].map(a=>`<div class="block"><small>${a[0]}</small><b>${a[1]}</b></div>`).join('');
-$('#rows').innerHTML=db.reservations.slice().reverse().slice(0,6).map(r=>{const u=db.users.find(x=>x.id===r.userId),v=db.vehicles.find(x=>x.id===r.vehicleId);return`<tr><td>#${r.id}</td><td>${esc(u.first)} ${esc(u.last)}</td><td>${esc(v.brand)} ${esc(v.model)}</td><td>${r.start} → ${r.end}</td><td>${peso(r.total)}</td><td><span class="badge">${r.status}</span></td></tr>`}).join('')}

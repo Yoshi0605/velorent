@@ -9,10 +9,11 @@ import {
   UserCheck,
   FileCheck2,
 } from 'lucide-react';
-import { FuelType, Reservation, TransmissionType, User, Vehicle } from '../types';
+import { Feedback, FuelType, Reservation, TransmissionType, User, Vehicle } from '../types';
 import {
   METRO_MANILA_HUBS,
   formatPeso,
+  getOneYearLaterISO,
   getTodayISO,
   hasDateConflict,
 } from '../store/velorentStore';
@@ -25,6 +26,7 @@ import { ThemedDatePicker } from '../components/ThemedDatePicker';
 interface HomePageProps {
   vehicles: Vehicle[];
   reservations: Reservation[];
+  feedbacks?: Feedback[];
   user: User | null;
   onNavigate: (path: string) => void;
   onLogout: () => void;
@@ -105,11 +107,17 @@ const WHY_CARDS = [
 export function HomePage({
   vehicles,
   reservations,
+  feedbacks = [],
   user,
   onNavigate,
   onLogout,
 }: HomePageProps) {
   const today = getTodayISO();
+  const maxBookingDate = getOneYearLaterISO();
+  const bookingYearRange: [number, number] = [
+    Number(today.slice(0, 4)),
+    Number(maxBookingDate.slice(0, 4)),
+  ];
 
   const [searchQuery, setSearchQuery] = useState('');
   const [hubFilter, setHubFilter] = useState('');
@@ -260,11 +268,13 @@ export function HomePage({
   return (
     <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
       {/* Dark slate-violet hero band */}
-      <section className="relative overflow-hidden bg-gradient-to-br from-[#171923] via-[#1C1D2E] to-[#2B2250] pb-12 text-white">
+      <section className="relative bg-gradient-to-br from-[#171923] via-[#1C1D2E] to-[#2B2250] pb-12 text-white">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 h-96 w-96 rounded-full bg-[#6B47E9]/25 blur-3xl"
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden"
+        >
+          <div className="absolute -top-24 -right-24 h-96 w-96 rounded-full bg-[#6B47E9]/25 blur-3xl" />
+        </div>
 
         <div className="relative mx-auto max-w-6xl px-4 sm:px-6">
           <Navbar
@@ -337,6 +347,8 @@ export function HomePage({
               <ThemedDatePicker
                 id="hero-start"
                 min={today}
+                max={maxBookingDate}
+                yearRange={bookingYearRange}
                 value={pickupDate}
                 rangeStart={pickupDate}
                 rangeEnd={returnDate}
@@ -360,7 +372,9 @@ export function HomePage({
               </label>
               <ThemedDatePicker
                 id="hero-end"
-                min={pickupDate || today}
+                min={pickupDate && pickupDate >= today ? pickupDate : today}
+                max={maxBookingDate}
+                yearRange={bookingYearRange}
                 value={returnDate}
                 rangeStart={pickupDate}
                 rangeEnd={returnDate}
@@ -703,7 +717,14 @@ export function HomePage({
                         </div>
 
                         <p className="mt-1.5 text-xs text-[#5B606B]">
-                          {v.seats} seats · {v.trans} · {v.fuel} · ★ {v.rating.toFixed(1)}
+                          {(() => {
+                            const vReviews = feedbacks.filter((f) => f.vehicleId === v.id);
+                            const liveRating =
+                              vReviews.length > 0
+                                ? vReviews.reduce((s, f) => s + f.rating, 0) / vReviews.length
+                                : v.rating;
+                            return `${v.seats} seats · ${v.trans} · ${v.fuel} · ★ ${liveRating.toFixed(1)}`;
+                          })()}
                         </p>
 
                         <p className="mt-1 truncate text-xs text-[#7B8190]">{v.hub}</p>
