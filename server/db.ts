@@ -1,5 +1,4 @@
 import mysql from 'mysql2/promise';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -21,12 +20,26 @@ export interface DbClient extends TxClient {
   transaction<T>(fn: (tx: TxClient) => Promise<T>): Promise<T>;
 }
 
+type SqlitePrimitive = string | number | bigint | Uint8Array | null;
+
+interface SqliteStatementLike {
+  all(...params: SqlitePrimitive[]): unknown[];
+  get(...params: SqlitePrimitive[]): unknown;
+  run(...params: SqlitePrimitive[]): { lastInsertRowid?: number | bigint; changes?: number | bigint };
+}
+
+interface SqliteDbLike {
+  exec(sql: string): void;
+  prepare(sql: string): SqliteStatementLike;
+}
+
 const PLACEHOLDER_VALUES = new Set([
   '',
   'your_tidb_user',
   'your_tidb_password',
   'MY_TIDB_USER',
   'MY_TIDB_PASSWORD',
+  'MY_APP_URL',
 ]);
 
 function isValidEnvVal(val: string | undefined): val is string {
@@ -47,64 +60,120 @@ export function isTiDBConfigured(): boolean {
 }
 
 let mysqlPool: mysql.Pool | null = null;
-let sqliteDb: DatabaseSync | null = null;
+let sqliteDb: SqliteDbLike | null = null;
 let schemaInitPromise: Promise<void> | null = null;
 
-function getMysqlPool(): mysql.Pool {
-  if (mysqlPool) return mysqlPool;
+function sanitizeHost(raw: string): string {
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/^mysql:\/\//i, '')
+    .replace(/\/.*$/, '');
+}
+
+function resolveMysqlPoolOptions(): {
+  host: string;
+  port: number;
+  user: string;
+  password: string;
+  database: string;
+  ssl: { minVersion: 'TLSv1.2'; rejectUnauthorized: boolean } | undefined;
+} {
+  const ssl =
+    process.env.TIDB_SSL === 'false'
+      ? undefined
+      : { minVersion: 'TLSv1.2' as const, rejectUnauthorized: true };
 
   const connUrl = process.env.TIDB_URL?.trim() || process.env.DATABASE_URL?.trim();
   if (connUrl && isValidEnvVal(connUrl)) {
-    mysqlPool = mysql.createPool({
-      uri: connUrl,
-      waitForConnections: true,
-      connectionLimit: 5,
-      queueLimit: 0,
-      enableKeepAlive: true,
-      ssl:
-        process.env.TIDB_SSL === 'false'
-          ? undefined
-          : { minVersion: 'TLSv1.2', rejectUnauthorized: true },
-    });
-    return mysqlPool;
+    const parsed = new URL(connUrl);
+    const dbName = decodeURIComponent(parsed.pathname.replace(/^\/+/, '')) || 'Velorent';
+    return {
+      host: parsed.hostname,
+      port: Number(parsed.port || 4000),
+      user: decodeURIComponent(parsed.username),
+      password: decodeURIComponent(parsed.password),
+      database: dbName,
+      ssl,
+    };
   }
 
-  mysqlPool = mysql.createPool({
-    host: process.env.TIDB_HOST!.trim(),
+  return {
+    host: sanitizeHost(process.env.TIDB_HOST!),
     port: Number(process.env.TIDB_PORT || 4000),
     user: process.env.TIDB_USER!.trim(),
     password: process.env.TIDB_PASSWORD!.trim(),
     database: (process.env.TIDB_DATABASE || 'Velorent').trim(),
+    ssl,
+  };
+}
+
+function getMysqlPool(): mysql.Pool {
+  if (mysqlPool) return mysqlPool;
+  const opts = resolveMysqlPoolOptions();
+  mysqlPool = mysql.createPool({
+    host: opts.host,
+    port: opts.port,
+    user: opts.user,
+    password: opts.password,
+    database: opts.database,
     waitForConnections: true,
     connectionLimit: 5,
     queueLimit: 0,
     enableKeepAlive: true,
-    ssl:
-      process.env.TIDB_SSL === 'false'
-        ? undefined
-        : { minVersion: 'TLSv1.2', rejectUnauthorized: true },
+    ssl: opts.ssl,
   });
   return mysqlPool;
 }
 
-function getSqliteDb(): DatabaseSync {
+async function resetMysqlPool(): Promise<void> {
+  if (mysqlPool) {
+    try {
+      await mysqlPool.end();
+    } catch {
+      // ignore close errors
+    }
+    mysqlPool = null;
+  }
+}
+
+async function getSqliteDb(): Promise<SqliteDbLike> {
   if (sqliteDb) return sqliteDb;
+
+  let DatabaseSyncCtor: new (path: string) => SqliteDbLike;
+  try {
+    const mod = await import('node:sqlite');
+    DatabaseSyncCtor = mod.DatabaseSync as unknown as new (path: string) => SqliteDbLike;
+  } catch {
+    const err = new Error(
+      'Database is not configured on this server runtime. Add TIDB_HOST, TIDB_PORT, TIDB_USER, TIDB_PASSWORD, and TIDB_DATABASE (or TIDB_URL) to your environment variables.',
+    ) as Error & { code?: string };
+    err.code = 'DB_NOT_CONFIGURED';
+    throw err;
+  }
+
   const dbPath =
     process.env.VELORENT_SQLITE_PATH?.trim() ||
     path.resolve('/tmp', 'velorent-central-v1.sqlite');
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
-  sqliteDb = new DatabaseSync(dbPath);
-  sqliteDb.exec('PRAGMA foreign_keys = ON;');
-  sqliteDb.exec('PRAGMA journal_mode = WAL;');
-  sqliteDb.exec('PRAGMA busy_timeout = 5000;');
+  const instance = new DatabaseSyncCtor(dbPath);
+  instance.exec('PRAGMA foreign_keys = ON;');
+  instance.exec('PRAGMA journal_mode = WAL;');
+  instance.exec('PRAGMA busy_timeout = 5000;');
+  sqliteDb = instance;
   return sqliteDb;
 }
 
-function toSqliteParams(params: unknown[]): SQLInputValue[] {
+function toSqliteParams(params: unknown[]): SqlitePrimitive[] {
   return params.map((p) => {
     if (p === undefined || p === null) return null;
     if (typeof p === 'boolean') return p ? 1 : 0;
-    if (typeof p === 'number' || typeof p === 'string' || p instanceof Uint8Array) {
+    if (
+      typeof p === 'number' ||
+      typeof p === 'string' ||
+      typeof p === 'bigint' ||
+      p instanceof Uint8Array
+    ) {
       return p;
     }
     return String(p);
@@ -376,14 +445,142 @@ const SQLITE_SCHEMA_STATEMENTS = [
   )`,
 ];
 
+async function getMysqlTableColumns(pool: mysql.Pool, tableName: string): Promise<Set<string> | null> {
+  try {
+    const [rows] = await pool.query(`SHOW COLUMNS FROM \`${tableName}\``);
+    const cols = new Set<string>();
+    for (const r of rows as Array<{ Field?: string }>) {
+      if (r.Field) cols.add(r.Field.toLowerCase());
+    }
+    return cols;
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'ER_NO_SUCH_TABLE') return null;
+    throw err;
+  }
+}
+
+async function detectLegacyPreRebuildSchema(pool: mysql.Pool): Promise<boolean> {
+  const checks: Array<{ table: string; requiredCols: string[] }> = [
+    {
+      table: 'users',
+      requiredCols: ['id', 'first', 'last', 'email', 'password_hash', 'license_status', 'registered_at'],
+    },
+    {
+      table: 'sessions',
+      requiredCols: ['token_hash', 'user_id', 'expires_at'],
+    },
+    {
+      table: 'vehicles',
+      requiredCols: ['id', 'owner_id', 'blocked_dates_json', 'with_driver_available', 'driver_rate'],
+    },
+    {
+      table: 'reservations',
+      requiredCols: ['id', 'user_id', 'vehicle_id', 'start_date', 'end_date', 'pickup_hub'],
+    },
+    {
+      table: 'payments',
+      requiredCols: ['id', 'res_id', 'user_id', 'ref_code', 'refund_status'],
+    },
+    {
+      table: 'feedbacks',
+      requiredCols: ['id', 'reservation_id', 'vehicle_id', 'user_id', 'review_date'],
+    },
+    {
+      table: 'notifications',
+      requiredCols: ['id', 'recipient_role', 'recipient_user_id', 'is_read'],
+    },
+  ];
+
+  for (const check of checks) {
+    const cols = await getMysqlTableColumns(pool, check.table);
+    if (!cols) continue;
+    for (const reqCol of check.requiredCols) {
+      if (!cols.has(reqCol)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function ensureDatabaseExistsIfMissing(): Promise<void> {
+  const opts = resolveMysqlPoolOptions();
+  let pool = getMysqlPool();
+  try {
+    await pool.query('SELECT 1');
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'ER_BAD_DB_ERROR') {
+      await resetMysqlPool();
+      const bootstrapConn = await mysql.createConnection({
+        host: opts.host,
+        port: opts.port,
+        user: opts.user,
+        password: opts.password,
+        ssl: opts.ssl,
+      });
+      try {
+        const safeDbName = opts.database.replace(/`/g, '');
+        await bootstrapConn.query(`CREATE DATABASE IF NOT EXISTS \`${safeDbName}\``);
+      } finally {
+        await bootstrapConn.end();
+      }
+      pool = getMysqlPool();
+      await pool.query('SELECT 1');
+      return;
+    }
+    throw err;
+  }
+}
+
+async function dropLegacyTables(pool: mysql.Pool): Promise<void> {
+  const tables = [
+    'notifications',
+    'feedbacks',
+    'payments',
+    'reservations',
+    'vehicles',
+    'sessions',
+    'users',
+  ];
+  await pool.query('SET FOREIGN_KEY_CHECKS = 0');
+  try {
+    for (const t of tables) {
+      await pool.query(`DROP TABLE IF EXISTS \`${t}\``);
+    }
+  } finally {
+    await pool.query('SET FOREIGN_KEY_CHECKS = 1');
+  }
+}
+
 async function initSchema(): Promise<void> {
   if (isTiDBConfigured()) {
+    await ensureDatabaseExistsIfMissing();
     const pool = getMysqlPool();
-    for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
-      await pool.execute(stmt);
+
+    const isLegacy = await detectLegacyPreRebuildSchema(pool);
+    if (isLegacy) {
+      await dropLegacyTables(pool);
+    }
+
+    try {
+      for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
+        await pool.query(stmt);
+      }
+    } catch (err) {
+      const errno = (err as { errno?: number; code?: string })?.errno;
+      if (errno === 1215 || errno === 3780 || errno === 1824) {
+        await dropLegacyTables(pool);
+        for (const stmt of MYSQL_SCHEMA_STATEMENTS) {
+          await pool.query(stmt);
+        }
+      } else {
+        throw err;
+      }
     }
   } else {
-    const db = getSqliteDb();
+    const db = await getSqliteDb();
     for (const stmt of SQLITE_SCHEMA_STATEMENTS) {
       db.exec(stmt);
     }
@@ -423,7 +620,7 @@ function makeMysqlTx(conn: mysql.PoolConnection): TxClient {
   };
 }
 
-function makeSqliteTx(db: DatabaseSync): TxClient {
+function makeSqliteTx(db: SqliteDbLike): TxClient {
   return {
     dialect: 'sqlite',
     async query<T = Record<string, unknown>>(sql: string, params: unknown[] = []): Promise<T[]> {
@@ -489,7 +686,7 @@ export async function getDb(): Promise<DbClient> {
     };
   }
 
-  const db = getSqliteDb();
+  const db = await getSqliteDb();
   const baseTx = makeSqliteTx(db);
   return {
     ...baseTx,
