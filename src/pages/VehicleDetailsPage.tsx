@@ -34,7 +34,7 @@ interface VehicleDetailsPageProps {
     pickupHub: string;
     withDriver: boolean;
     note: string;
-  }) => Reservation;
+  }) => Promise<Reservation>;
 }
 
 type GalleryAngle = 'Front' | 'Side' | 'Rear' | 'Interior';
@@ -80,6 +80,7 @@ export function VehicleDetailsPage({
   );
   const [note, setNote] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
+  const [bookingBusy, setBookingBusy] = useState(false);
 
   const vehicleFeedbacks = useMemo(
     () => feedbacks.filter((f) => f.vehicleId === vehicleId),
@@ -134,8 +135,9 @@ export function VehicleDetailsPage({
   const driverTotal = withDriver && vehicle.withDriverAvailable ? days * vehicle.driverRate : 0;
   const grandTotal = baseTotal + driverTotal;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (bookingBusy) return;
     setErrorMsg('');
 
     if (!user) {
@@ -171,16 +173,26 @@ export function VehicleDetailsPage({
       return;
     }
 
-    const res = onCreateReservation({
-      vehicleId: vehicle.id,
-      start,
-      end,
-      pickupHub,
-      withDriver: withDriver && vehicle.withDriverAvailable,
-      note: note.trim(),
-    });
-
-    onNavigate(`/checkout/${res.id}`);
+    setBookingBusy(true);
+    try {
+      const res = await onCreateReservation({
+        vehicleId: vehicle.id,
+        start,
+        end,
+        pickupHub,
+        withDriver: withDriver && vehicle.withDriverAvailable,
+        note: note.trim(),
+      });
+      onNavigate(`/checkout/${res.id}`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not save your reservation right now. Please try again.',
+      );
+    } finally {
+      setBookingBusy(false);
+    }
   };
 
   return (
@@ -570,9 +582,10 @@ export function VehicleDetailsPage({
               {user ? (
                 <button
                   type="submit"
-                  className="h-11 w-full rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] cursor-pointer"
+                  disabled={bookingBusy}
+                  className="h-11 w-full rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] disabled:opacity-60 cursor-pointer"
                 >
-                  Reserve this vehicle
+                  {bookingBusy ? 'Reserving vehicle...' : 'Reserve this vehicle'}
                 </button>
               ) : (
                 <button

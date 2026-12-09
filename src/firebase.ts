@@ -2,9 +2,10 @@ import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword,
   getAuth,
-  GoogleAuthProvider,
+  reload,
+  sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
-  signInWithPopup,
   signOut,
   updatePassword,
   updateProfile,
@@ -19,8 +20,6 @@ export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/
 const app = initializeApp(firebaseConfig);
 export const firestore = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
-export const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export async function testConnection(): Promise<void> {
   try {
@@ -86,11 +85,6 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-export async function signInWithGooglePopup(): Promise<FirebaseUser> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
-}
-
 export async function registerWithEmailPassword(
   email: string,
   password: string,
@@ -109,6 +103,24 @@ export async function loginWithEmailPassword(
 ): Promise<FirebaseUser> {
   const cred = await signInWithEmailAndPassword(auth, email, password);
   return cred.user;
+}
+
+export async function sendFirebaseVerificationEmail(): Promise<void> {
+  if (!auth.currentUser) {
+    throw new Error('Sign in with your email and password first.');
+  }
+  await sendEmailVerification(auth.currentUser);
+}
+
+export async function reloadFirebaseUser(): Promise<FirebaseUser | null> {
+  if (!auth.currentUser) return null;
+  await reload(auth.currentUser);
+  await auth.currentUser.getIdToken(true);
+  return auth.currentUser;
+}
+
+export async function sendFirebasePasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function syncFirebaseDisplayName(displayName: string): Promise<void> {

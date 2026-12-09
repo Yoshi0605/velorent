@@ -63,9 +63,12 @@ interface AdminDashboardPageProps {
   liveNotice?: { type: string; summary: string; at: string } | null;
   onDismissNotice?: () => void;
   isCloudConnected?: boolean;
+  needsOwnerEmailVerification?: boolean;
+  isFirebaseSignedIn?: boolean;
   authSyncTip?: { message: string; showProvidersLink?: boolean } | null;
   onDismissAuthSyncTip?: () => void;
-  onConnectGoogleCloud?: () => Promise<User | null>;
+  onSendVerificationEmail?: () => Promise<void>;
+  onRefreshVerification?: () => Promise<{ verified: boolean; message: string }>;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSaveVehicle: (vehicle: Omit<Vehicle, 'id'> & { id?: number }) => void;
@@ -117,9 +120,12 @@ export function AdminDashboardPage({
   liveNotice,
   onDismissNotice,
   isCloudConnected = false,
+  needsOwnerEmailVerification = false,
+  isFirebaseSignedIn = false,
   authSyncTip,
   onDismissAuthSyncTip,
-  onConnectGoogleCloud,
+  onSendVerificationEmail,
+  onRefreshVerification,
   onNavigate,
   onLogout,
   onSaveVehicle,
@@ -196,6 +202,9 @@ export function AdminDashboardPage({
     | null
   >(null);
 
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [verifyStatusMsg, setVerifyStatusMsg] = useState('');
+
   useEffect(() => {
     if (initialTab) {
       setTab(initialTab);
@@ -223,6 +232,14 @@ export function AdminDashboardPage({
   }, [initialTab, initialRecordId, deepLinkTick]);
 
   useEffect(() => {
+    if (!initialRecordId || initialTab !== 'reservations') return;
+    const matched = reservations.find((r) => r.id === initialRecordId);
+    if (matched) {
+      setResNoteDraft((prev) => prev || matched.adminNote || '');
+    }
+  }, [initialTab, initialRecordId, reservations]);
+
+  useEffect(() => {
     if (!user) return;
     setAdmFirst(user.first);
     setAdmLast(user.last);
@@ -233,7 +250,8 @@ export function AdminDashboardPage({
 
   useEffect(() => {
     setRejectingResId(null);
-    setResNoteDraft('');
+    const matched = reservations.find((r) => r.id === selectedResId);
+    setResNoteDraft(matched?.adminNote || '');
   }, [selectedResId]);
 
   useEffect(() => {
@@ -250,6 +268,10 @@ export function AdminDashboardPage({
   }, [detailModal]);
 
   const currentMonthKey = getTodayISO().slice(0, 7);
+  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+  });
 
   const scopedReservations = useMemo(() => {
     if (period === 'all') return reservations;
@@ -319,7 +341,7 @@ export function AdminDashboardPage({
           <p className="text-xs font-semibold text-[#6B47E9]">Owner &amp; Admin Portal</p>
           <h1 className="font-display mt-1 text-2xl font-extrabold">Admin sign-in required</h1>
           <p className="mt-2 text-sm text-[#5B606B]">
-            Log in with an owner/admin account or sign in with Google to manage fleet listings, approve reservations, and verify payment proofs.
+            Log in with an owner/admin email &amp; password account to manage fleet listings, approve reservations, and verify payment proofs.
           </p>
           {authSyncTip && (
             <div className="mt-4 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-left text-xs text-[#4A4F5A]">
@@ -327,21 +349,10 @@ export function AdminDashboardPage({
             </div>
           )}
           <div className="mt-6 flex flex-wrap justify-center gap-3">
-            {onConnectGoogleCloud && (
-              <button
-                type="button"
-                onClick={() => {
-                  void onConnectGoogleCloud();
-                }}
-                className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-              >
-                Sign in with Google
-              </button>
-            )}
             <button
               type="button"
               onClick={() => onNavigate('/login')}
-              className="h-10 rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] cursor-pointer"
+              className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
             >
               Go to login
             </button>
@@ -724,7 +735,7 @@ export function AdminDashboardPage({
                 className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold"
               >
                 <option value="all">Period: All time</option>
-                <option value="month">Period: This month (Dec 2026)</option>
+                <option value="month">Period: This month ({currentMonthLabel})</option>
               </select>
             )}
 
@@ -789,20 +800,85 @@ export function AdminDashboardPage({
           </div>
         )}
 
-        {!isCloudConnected && onConnectGoogleCloud && (
+        {!isCloudConnected && needsOwnerEmailVerification && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] px-4 py-3 text-xs text-[#1C1F26]">
+            <div className="space-y-1">
+              <p className="font-semibold text-[#4A2FC7]">
+                Verify your owner email to activate cross-device Vercel sync
+              </p>
+              <p className="text-[#5B606B]">
+                Open the verification link sent to{' '}
+                <span className="font-semibold text-[#1C1F26]">{user.email}</span>, then click refresh so fleet, reservation, and customer updates sync live to every device.
+              </p>
+              {verifyStatusMsg && (
+                <p className="font-semibold text-[#4A2FC7]">{verifyStatusMsg}</p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {onSendVerificationEmail && (
+                <button
+                  type="button"
+                  disabled={verifyBusy}
+                  onClick={async () => {
+                    setVerifyBusy(true);
+                    setVerifyStatusMsg('');
+                    try {
+                      await onSendVerificationEmail();
+                      setVerifyStatusMsg(
+                        `Verification link sent to ${user.email}. Check inbox or spam, then click Refresh sync.`,
+                      );
+                    } catch {
+                      setVerifyStatusMsg(
+                        'Could not send email right now. Please wait a moment and try again.',
+                      );
+                    } finally {
+                      setVerifyBusy(false);
+                    }
+                  }}
+                  className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  Send verification email
+                </button>
+              )}
+              {onRefreshVerification && (
+                <button
+                  type="button"
+                  disabled={verifyBusy}
+                  onClick={async () => {
+                    setVerifyBusy(true);
+                    try {
+                      const res = await onRefreshVerification();
+                      setVerifyStatusMsg(res.message);
+                    } catch {
+                      setVerifyStatusMsg('Unable to check verification status right now.');
+                    } finally {
+                      setVerifyBusy(false);
+                    }
+                  }}
+                  className="h-8 rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  {verifyBusy ? 'Checking...' : "I've verified — refresh sync"}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {!isCloudConnected && !needsOwnerEmailVerification && (
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#78350F]">
             <span>
-              Using local browser storage only. Sign in with Google or enable Email/Password in Firebase Auth to sync changes across all devices on Vercel.
+              {isFirebaseSignedIn
+                ? 'Signed in to Firebase, waiting for primary owner (jhonrouvickatienza@gmail.com) promotion under Customers to sync Admin changes across all Vercel devices.'
+                : 'Using local browser storage only. Enable Email/Password in Firebase Auth and sign in with your verified owner account to sync across all devices on Vercel.'}
             </span>
-            <button
-              type="button"
-              onClick={() => {
-                void onConnectGoogleCloud();
-              }}
-              className="h-8 rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap cursor-pointer"
+            <a
+              href={FIREBASE_AUTH_PROVIDERS_URL}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex h-8 items-center rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap"
             >
-              Connect Google Cloud Sync
-            </button>
+              Firebase Auth Providers
+            </a>
           </div>
         )}
 
@@ -975,7 +1051,11 @@ export function AdminDashboardPage({
                         .reverse()
                         .slice(0, 6)
                         .map((r) => {
-                          const cust = users.find((u) => u.id === r.userId);
+                          const cust = users.find(
+                            (u) =>
+                              u.id === r.userId ||
+                              (Boolean(r.ownerUid) && u.uid === r.ownerUid),
+                          );
                           const veh = vehicles.find((v) => v.id === r.vehicleId);
                           return (
                             <tr key={r.id} className="hover:bg-[#F9FAFB]">
@@ -1297,9 +1377,22 @@ export function AdminDashboardPage({
                 {/* Block unavailable date range (Wireframe Page 11) */}
                 <div className="mt-5 rounded-xl border border-dashed border-[#D5D8DE] p-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <span className="text-xs font-bold text-[#1C1F26] sm:mr-auto sm:self-center">
-                      Block unavailable dates
-                    </span>
+                    <div className="sm:mr-auto sm:self-center">
+                      <span className="block text-xs font-bold text-[#1C1F26]">
+                        Block unavailable dates
+                      </span>
+                      {(editingVehicle.blocked || []).length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingVehicle({ ...editingVehicle, blocked: [] })
+                          }
+                          className="mt-1 text-[11px] font-semibold text-[#B3261E] hover:underline cursor-pointer"
+                        >
+                          Clear all blocked dates ({(editingVehicle.blocked || []).length})
+                        </button>
+                      )}
+                    </div>
                     <div className="min-w-[155px]">
                       <label className="mb-1 block text-xs text-[#5B606B]">From</label>
                       <ThemedDatePicker
@@ -1354,6 +1447,25 @@ export function AdminDashboardPage({
                       ))}
                     </div>
                   )}
+
+                  {editingVehicle.id && (() => {
+                    const activeBookingsForUnit = reservations.filter(
+                      (r) =>
+                        r.vehicleId === editingVehicle.id &&
+                        ['Pending', 'Unconfirmed', 'Approved', 'Ongoing'].includes(r.status),
+                    );
+                    if (activeBookingsForUnit.length === 0) return null;
+                    return (
+                      <div className="mt-3 border-t border-[#ECEDF2] pt-2.5 text-[11px] text-[#5B606B]">
+                        <span className="font-semibold text-[#1C1F26]">
+                          Active reservation schedules ({activeBookingsForUnit.length}):
+                        </span>{' '}
+                        {activeBookingsForUnit
+                          .map((r) => `#${r.id} (${r.start} → ${r.end}, ${r.status})`)
+                          .join(', ')}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 <div className="mt-5 flex justify-end gap-3">
@@ -1460,7 +1572,14 @@ export function AdminDashboardPage({
                               </div>
                             </td>
                             <td className="px-4 py-3 text-xs text-[#5B606B]">
-                              {v.seats} seats · {v.trans} · {v.fuel}
+                              <div>
+                                {v.seats} seats · {v.trans} · {v.fuel}
+                              </div>
+                              {v.blocked.length > 0 && (
+                                <div className="mt-0.5 text-[11px] font-medium text-[#B45309]">
+                                  {v.blocked.length} owner-blocked {v.blocked.length === 1 ? 'date' : 'dates'}
+                                </div>
+                              )}
                             </td>
                             <td className="font-mono-num px-4 py-3 text-right font-semibold">
                               {formatPeso(v.rate)}
@@ -1559,7 +1678,11 @@ export function AdminDashboardPage({
                       </tr>
                     ) : (
                       filteredReservations.map((r) => {
-                        const cust = users.find((u) => u.id === r.userId);
+                        const cust = users.find(
+                          (u) =>
+                            u.id === r.userId ||
+                            (Boolean(r.ownerUid) && u.uid === r.ownerUid),
+                        );
                         const veh = vehicles.find((v) => v.id === r.vehicleId);
                         const selected = activeRes?.id === r.id;
                         return (
@@ -1602,7 +1725,11 @@ export function AdminDashboardPage({
               <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
                 {activeRes ? (
                   (() => {
-                    const cust = users.find((u) => u.id === activeRes.userId);
+                    const cust = users.find(
+                      (u) =>
+                        u.id === activeRes.userId ||
+                        (Boolean(activeRes.ownerUid) && u.uid === activeRes.ownerUid),
+                    );
                     const veh = vehicles.find((v) => v.id === activeRes.vehicleId);
                     const pay = payments.find((p) => p.resId === activeRes.id);
                     const days = countDays(activeRes.start, activeRes.end);
@@ -1933,7 +2060,11 @@ export function AdminDashboardPage({
                       </tr>
                     ) : (
                       filteredPayments.map((p) => {
-                        const cust = users.find((u) => u.id === p.userId);
+                        const cust = users.find(
+                          (u) =>
+                            u.id === p.userId ||
+                            (Boolean(p.ownerUid) && u.uid === p.ownerUid),
+                        );
                         const selected = activePay?.id === p.id;
                         return (
                           <tr
@@ -1973,7 +2104,11 @@ export function AdminDashboardPage({
               <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
                 {activePay ? (
                   (() => {
-                    const cust = users.find((u) => u.id === activePay.userId);
+                    const cust = users.find(
+                      (u) =>
+                        u.id === activePay.userId ||
+                        (Boolean(activePay.ownerUid) && u.uid === activePay.ownerUid),
+                    );
                     return (
                       <div className="space-y-4">
                         <div>
@@ -2597,10 +2732,59 @@ export function AdminDashboardPage({
                 <p className={isCloudConnected ? 'font-semibold text-[#1E6B34]' : 'font-semibold text-[#B45309]'}>
                   {isCloudConnected
                     ? 'Connected to Firebase Firestore (syncing live across all Vercel devices)'
-                    : 'Local browser storage mode (sign in with Google or enable Email/Password Auth for cross-device sync)'}
+                    : needsOwnerEmailVerification
+                    ? 'Email verification pending before Cloud Admin sync activates'
+                    : isFirebaseSignedIn
+                    ? 'Firebase signed in (waiting for primary owner promotion under Customers)'
+                    : 'Local browser storage mode (enable Email/Password Auth for cross-device sync)'}
                 </p>
+                {needsOwnerEmailVerification && (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {onSendVerificationEmail && (
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={async () => {
+                          setVerifyBusy(true);
+                          try {
+                            await onSendVerificationEmail();
+                            setVerifyStatusMsg(`Verification link sent to ${user.email}.`);
+                          } catch {
+                            setVerifyStatusMsg('Unable to send verification link right now.');
+                          } finally {
+                            setVerifyBusy(false);
+                          }
+                        }}
+                        className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
+                      >
+                        Send verification email
+                      </button>
+                    )}
+                    {onRefreshVerification && (
+                      <button
+                        type="button"
+                        disabled={verifyBusy}
+                        onClick={async () => {
+                          setVerifyBusy(true);
+                          try {
+                            const res = await onRefreshVerification();
+                            setVerifyStatusMsg(res.message);
+                          } finally {
+                            setVerifyBusy(false);
+                          }
+                        }}
+                        className="h-8 rounded-lg bg-[#6B47E9] px-3 font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                      >
+                        Refresh verification status
+                      </button>
+                    )}
+                  </div>
+                )}
+                {verifyStatusMsg && (
+                  <p className="font-semibold text-[#4A2FC7]">{verifyStatusMsg}</p>
+                )}
                 <p className="leading-relaxed text-[#5B606B]">
-                  To allow email/password accounts (including demo login and new owner signups) to sync across separate Vercel devices, make sure the{' '}
+                  To sync customer bookings, vehicles, and approvals across separate Vercel devices without Google Sign-In, make sure the{' '}
                   <a
                     href={FIREBASE_AUTH_PROVIDERS_URL}
                     target="_blank"

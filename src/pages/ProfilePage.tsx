@@ -197,7 +197,7 @@ export function ProfilePage({
                 Complete your renter registration (1 quick step)
               </p>
               <p className="text-[#4A4F5A]">
-                Because you signed in with Google, please add your contact number, LTO driver&apos;s license number, and accept the Rental Policies &amp; Data Privacy Notice before reserving a vehicle.
+                Please add your contact number, LTO driver&apos;s license number, and accept the Rental Policies &amp; Data Privacy Notice before reserving a vehicle.
               </p>
             </div>
           </div>

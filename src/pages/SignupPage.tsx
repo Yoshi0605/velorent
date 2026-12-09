@@ -25,7 +25,6 @@ interface SignupPageProps {
     password: string;
     role?: 'customer' | 'admin';
   }) => Promise<User>;
-  onGoogleLogin?: () => Promise<User | null>;
 }
 
 export function SignupPage({
@@ -34,7 +33,6 @@ export function SignupPage({
   onNavigate,
   onLogout,
   onSignup,
-  onGoogleLogin,
 }: SignupPageProps) {
   const [accountRole, setAccountRole] = useState<'customer' | 'admin'>('customer');
   const [first, setFirst] = useState('');
@@ -52,8 +50,6 @@ export function SignupPage({
   const [policyTab, setPolicyTab] = useState<PolicyTab>('rental');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [signupBusy, setSignupBusy] = useState(false);
-  const [googleBusy, setGoogleBusy] = useState(false);
-  const [googleErr, setGoogleErr] = useState('');
 
   const handleLicenseUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -207,68 +203,12 @@ export function SignupPage({
             </div>
           </div>
 
-          {onGoogleLogin && (
-            <div className="mt-5">
-              <button
-                type="button"
-                disabled={googleBusy || signupBusy}
-                onClick={async () => {
-                  setGoogleErr('');
-                  setGoogleBusy(true);
-                  try {
-                    const logged = await onGoogleLogin();
-                    if (logged) {
-                      if (logged.role === 'admin') {
-                        onNavigate('/admin');
-                      } else if (!logged.phone || !logged.license) {
-                        onNavigate('/profile?setup=1');
-                      } else {
-                        onNavigate('/');
-                      }
-                    }
-                  } catch (err) {
-                    const msg = err instanceof Error ? err.message : '';
-                    if (!msg.includes('popup-closed-by-user')) {
-                      setGoogleErr('Unable to complete Google sign-in. Please allow popups and try again.');
-                    }
-                  } finally {
-                    setGoogleBusy(false);
-                  }
-                }}
-                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-lg border border-[#D5D8DE] bg-white px-4 text-sm font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:bg-[#F8F7FF] disabled:opacity-60 cursor-pointer"
-              >
-                <svg viewBox="0 0 24 24" className="h-4 w-4 shrink-0" aria-hidden="true">
-                  <path
-                    fill="#4285F4"
-                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                  />
-                  <path
-                    fill="#34A853"
-                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-                  />
-                  <path
-                    fill="#FBBC05"
-                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-                  />
-                  <path
-                    fill="#EA4335"
-                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                  />
-                </svg>
-                <span>
-                  {googleBusy
-                    ? 'Connecting Google account...'
-                    : 'Sign up with Google (Completes onboarding)'}
-                </span>
-              </button>
-              {googleErr && (
-                <p className="mt-1.5 text-xs text-[#B3261E]">{googleErr}</p>
-              )}
-              <div className="my-5 flex items-center gap-3 text-[11px] font-medium text-[#7B8190]">
-                <span className="h-px flex-1 bg-[#E2E5EC]" />
-                <span>or register with email &amp; password</span>
-                <span className="h-px flex-1 bg-[#E2E5EC]" />
-              </div>
+          {accountRole === 'admin' && (
+            <div className="mt-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-xs text-[#4A4F5A]">
+              <p className="font-semibold text-[#1C1F26]">Cross-device Vercel Owner Sync</p>
+              <p className="mt-0.5 text-[11px] text-[#5B606B]">
+                Register with <span className="font-semibold text-[#1C1F26]">jhonrouvickatienza@gmail.com</span> and verify your email link to activate primary Cloud Admin sync across all devices. Other owner accounts can then be promoted under Owner Portal &rarr; Customers.
+              </p>
             </div>
           )}
 

@@ -41,6 +41,19 @@ export function generateCloudId(): number {
   return timePart * 1000 + randPart;
 }
 
+function reportSnapshotError(
+  error: unknown,
+  operationType: OperationType,
+  path: string | null,
+  onError?: (err: Error) => void,
+): void {
+  try {
+    handleFirestoreError(error, operationType, path);
+  } catch (wrapped) {
+    onError?.(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+  }
+}
+
 export async function checkIsFirebaseAdmin(fbUser: FirebaseUser | null): Promise<boolean> {
   if (!fbUser) return false;
   if (
@@ -230,6 +243,7 @@ export function subscribePublicData(handlers: {
   onAvailability: (slots: AvailabilitySlot[]) => void;
   onFeedbacks: (feedbacks: Feedback[]) => void;
   onSyncLabel?: (summary: string) => void;
+  onError?: (error: Error) => void;
 }): () => void {
   let initVehicles = true;
   let initFeedbacks = true;
@@ -270,7 +284,7 @@ export function subscribePublicData(handlers: {
       }
       initVehicles = false;
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'vehicles'),
+    (error) => reportSnapshotError(error, OperationType.LIST, 'vehicles', handlers.onError),
   );
 
   const unsubAvail = onSnapshot(
@@ -289,7 +303,7 @@ export function subscribePublicData(handlers: {
       });
       handlers.onAvailability(slots);
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'availability'),
+    (error) => reportSnapshotError(error, OperationType.LIST, 'availability', handlers.onError),
   );
 
   const unsubFeedbacks = onSnapshot(
@@ -317,7 +331,7 @@ export function subscribePublicData(handlers: {
       }
       initFeedbacks = false;
     },
-    (error) => handleFirestoreError(error, OperationType.LIST, 'feedbacks'),
+    (error) => reportSnapshotError(error, OperationType.LIST, 'feedbacks', handlers.onError),
   );
 
   return () => {
@@ -420,11 +434,22 @@ export function subscribePrivateData(
     onUsers: (users: User[]) => void;
     onReservations: (reservations: Reservation[]) => void;
     onPayments: (payments: Payment[]) => void;
+    onReady?: () => void;
     onSyncLabel?: (summary: string) => void;
+    onError?: (error: Error) => void;
   },
 ): () => void {
+  let initUsers = true;
   let initRes = true;
   let initPay = true;
+  let notifiedReady = false;
+
+  const checkReady = () => {
+    if (!notifiedReady && !initUsers && !initRes && !initPay) {
+      notifiedReady = true;
+      handlers.onReady?.();
+    }
+  };
 
   const unsubUsers = isAdminUser
     ? onSnapshot(
@@ -432,10 +457,14 @@ export function subscribePrivateData(
         (snap) => {
           const list = snap.docs.map((d) => mapUserDoc(d.id, d.data()));
           handlers.onUsers(list);
+          initUsers = false;
+          checkReady();
         },
         (error) => {
+          initUsers = false;
+          checkReady();
           if (auth.currentUser?.uid !== fbUser.uid) return;
-          handleFirestoreError(error, OperationType.LIST, 'users');
+          reportSnapshotError(error, OperationType.LIST, 'users', handlers.onError);
         },
       )
     : onSnapshot(
@@ -444,10 +473,14 @@ export function subscribePrivateData(
           if (snap.exists()) {
             handlers.onUsers([mapUserDoc(snap.id, snap.data())]);
           }
+          initUsers = false;
+          checkReady();
         },
         (error) => {
+          initUsers = false;
+          checkReady();
           if (auth.currentUser?.uid !== fbUser.uid) return;
-          handleFirestoreError(error, OperationType.GET, `users/${fbUser.uid}`);
+          reportSnapshotError(error, OperationType.GET, `users/${fbUser.uid}`, handlers.onError);
         },
       );
 
@@ -468,10 +501,13 @@ export function subscribePrivateData(
         handlers.onSyncLabel?.('Reservations updated live');
       }
       initRes = false;
+      checkReady();
     },
     (error) => {
+      initRes = false;
+      checkReady();
       if (auth.currentUser?.uid !== fbUser.uid) return;
-      handleFirestoreError(error, OperationType.LIST, 'reservations');
+      reportSnapshotError(error, OperationType.LIST, 'reservations', handlers.onError);
     },
   );
 
@@ -492,10 +528,13 @@ export function subscribePrivateData(
         handlers.onSyncLabel?.('Payments updated live');
       }
       initPay = false;
+      checkReady();
     },
     (error) => {
+      initPay = false;
+      checkReady();
       if (auth.currentUser?.uid !== fbUser.uid) return;
-      handleFirestoreError(error, OperationType.LIST, 'payments');
+      reportSnapshotError(error, OperationType.LIST, 'payments', handlers.onError);
     },
   );
 
@@ -523,7 +562,7 @@ export async function saveVehicleToFirestore(
   vehicleData: Omit<Vehicle, 'id'> & { id?: number },
 ): Promise<Vehicle> {
   const uid = auth.currentUser?.uid;
-  if (!uid) throw new Error('Sign in with Google to sync vehicles across devices.');
+  if (!uid) throw new Error('Sign in with an owner account to sync vehicles across devices.');
 
   const rawId = Number(vehicleData.id);
   const id =
@@ -636,6 +675,26 @@ export async function deleteVehicleFromFirestore(vehicleId: number): Promise<voi
     await deleteDoc(doc(firestore, 'vehicles', docId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `vehicles/${docId}`);
+  }
+}
+
+export async function cleanupOrphanedAvailabilitySlots(slotIds: number[]): Promise<void> {
+  if (slotIds.length === 0) return;
+  const uniqueIds = Array.from(new Set(slotIds)).filter(
+    (id) => Number.isFinite(id) && id >= 1,
+  );
+  if (uniqueIds.length === 0) return;
+
+  try {
+    for (let i = 0; i < uniqueIds.length; i += 100) {
+      const batch = writeBatch(firestore);
+      uniqueIds.slice(i, i + 100).forEach((id) => {
+        batch.delete(doc(firestore, 'availability', String(id)));
+      });
+      await batch.commit();
+    }
+  } catch {
+    // Best-effort cleanup for cloud admins
   }
 }
 
@@ -763,45 +822,59 @@ export async function submitPaymentInFirestore(payload: {
   let opType: OperationType = payload.existingPayment
     ? OperationType.UPDATE
     : OperationType.CREATE;
+  const createPayload = {
+    id: payId,
+    resId: payload.resId,
+    reservationDocId: String(payload.resId),
+    userId: payload.userId,
+    ownerUid: uid,
+    method: payload.method,
+    accountName: payload.accountName.slice(0, 120),
+    accountNumber: payload.accountNumber.slice(0, 60),
+    ref: payload.ref.slice(0, 120),
+    amount: Number(payload.amount) || 0,
+    status: 'Pending' as const,
+    ...(payload.proofName ? { proofName: payload.proofName.slice(0, 180) } : {}),
+    ...(payload.proofDataUrl
+      ? { proofDataUrl: payload.proofDataUrl.slice(0, 350000) }
+      : {}),
+    submittedAt: payload.submittedAt.slice(0, 20),
+    serverCreatedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
   try {
-    const snap = await getDoc(payRef);
-    if (snap.exists()) {
-      opType = OperationType.UPDATE;
-      await updateDoc(payRef, {
-        method: payload.method,
-        accountName: payload.accountName.slice(0, 120),
-        accountNumber: payload.accountNumber.slice(0, 60),
-        ref: payload.ref.slice(0, 120),
-        ...(payload.proofName ? { proofName: payload.proofName.slice(0, 180) } : {}),
-        ...(payload.proofDataUrl
-          ? { proofDataUrl: payload.proofDataUrl.slice(0, 350000) }
-          : {}),
-        status: 'Pending',
-        submittedAt: payload.submittedAt.slice(0, 20),
-        updatedAt: serverTimestamp(),
-      });
+    if (payload.existingPayment) {
+      try {
+        opType = OperationType.UPDATE;
+        await updateDoc(payRef, {
+          method: payload.method,
+          accountName: payload.accountName.slice(0, 120),
+          accountNumber: payload.accountNumber.slice(0, 60),
+          ref: payload.ref.slice(0, 120),
+          ...(payload.proofName ? { proofName: payload.proofName.slice(0, 180) } : {}),
+          ...(payload.proofDataUrl
+            ? { proofDataUrl: payload.proofDataUrl.slice(0, 350000) }
+            : {}),
+          status: 'Pending',
+          submittedAt: payload.submittedAt.slice(0, 20),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (updateErr) {
+        const errCode =
+          typeof updateErr === 'object' && updateErr && 'code' in updateErr
+            ? String((updateErr as { code?: string }).code || '')
+            : '';
+        if (errCode === 'not-found') {
+          opType = OperationType.CREATE;
+          await setDoc(payRef, createPayload);
+        } else {
+          throw updateErr;
+        }
+      }
     } else {
       opType = OperationType.CREATE;
-      await setDoc(payRef, {
-        id: payId,
-        resId: payload.resId,
-        reservationDocId: String(payload.resId),
-        userId: payload.userId,
-        ownerUid: uid,
-        method: payload.method,
-        accountName: payload.accountName.slice(0, 120),
-        accountNumber: payload.accountNumber.slice(0, 60),
-        ref: payload.ref.slice(0, 120),
-        amount: Number(payload.amount) || 0,
-        status: 'Pending',
-        ...(payload.proofName ? { proofName: payload.proofName.slice(0, 180) } : {}),
-        ...(payload.proofDataUrl
-          ? { proofDataUrl: payload.proofDataUrl.slice(0, 350000) }
-          : {}),
-        submittedAt: payload.submittedAt.slice(0, 20),
-        serverCreatedAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
+      await setDoc(payRef, createPayload);
     }
   } catch (error) {
     handleFirestoreError(error, opType, `payments/${docId}`);
@@ -982,6 +1055,7 @@ export function subscribeNotifications(
   fbUser: FirebaseUser,
   isAdminUser: boolean,
   onNotifications: (notifications: AppNotification[]) => void,
+  onError?: (error: Error) => void,
 ): () => void {
   const notifQuery = isAdminUser
     ? query(
@@ -1006,7 +1080,7 @@ export function subscribeNotifications(
     },
     (error) => {
       if (auth.currentUser?.uid !== fbUser.uid) return;
-      handleFirestoreError(error, OperationType.LIST, 'notifications');
+      reportSnapshotError(error, OperationType.LIST, 'notifications', onError);
     },
   );
 }

@@ -65,26 +65,6 @@ export function BookingsPage({
     initialReceiptResId ?? null,
   );
 
-  useEffect(() => {
-    if (initialReceiptResId) {
-      setPayFilter('All');
-      setReceiptResId(initialReceiptResId);
-      window.setTimeout(() => {
-        const el = document.getElementById(`booking-res-${initialReceiptResId}`);
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 80);
-    }
-  }, [initialReceiptResId, deepLinkTick]);
-
-  useEffect(() => {
-    if (receiptResId === null) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setReceiptResId(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [receiptResId]);
-
   const myReservations = user
     ? reservations
         .filter(
@@ -95,6 +75,26 @@ export function BookingsPage({
         .slice()
         .sort((a, b) => b.id - a.id)
     : [];
+
+  useEffect(() => {
+    if (initialReceiptResId) {
+      setPayFilter('All');
+      setReceiptResId(initialReceiptResId);
+      window.setTimeout(() => {
+        const el = document.getElementById(`booking-res-${initialReceiptResId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 80);
+    }
+  }, [initialReceiptResId, deepLinkTick, myReservations.length]);
+
+  useEffect(() => {
+    if (receiptResId === null) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setReceiptResId(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [receiptResId]);
 
   const activeReservations = myReservations.filter((r) =>
     ['Pending', 'Unconfirmed', 'Approved', 'Ongoing'].includes(r.status),

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, FileText, ShieldCheck, UploadCloud } from 'lucide-react';
-import { PaymentMethod, Reservation, User, Vehicle } from '../types';
+import { Payment, PaymentMethod, Reservation, User, Vehicle } from '../types';
 import { countDays, formatPeso } from '../store/velorentStore';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
@@ -13,6 +13,7 @@ interface CheckoutPageProps {
   user: User | null;
   vehicles: Vehicle[];
   reservations: Reservation[];
+  payments: Payment[];
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSubmitPayment: (payload: {
@@ -23,7 +24,7 @@ interface CheckoutPageProps {
     ref: string;
     proofName?: string;
     proofDataUrl?: string;
-  }) => void;
+  }) => Promise<void>;
 }
 
 const METHOD_INSTRUCTIONS: Record<PaymentMethod, string> = {
@@ -40,27 +41,38 @@ export function CheckoutPage({
   user,
   vehicles,
   reservations,
+  payments,
   onNavigate,
   onLogout,
   onSubmitPayment,
 }: CheckoutPageProps) {
   const reservation = reservations.find((r) => r.id === reservationId);
+  const existingPayment = reservation
+    ? payments.find((p) => p.resId === reservation.id)
+    : undefined;
   const vehicle = reservation
     ? vehicles.find((v) => v.id === reservation.vehicleId)
     : undefined;
 
-  const [method, setMethod] = useState<PaymentMethod>('E-wallet');
-  const [accountName, setAccountName] = useState(
-    user ? `${user.first} ${user.last}` : '',
+  const [method, setMethod] = useState<PaymentMethod>(
+    existingPayment?.method || 'E-wallet',
   );
-  const [accountNumber, setAccountNumber] = useState(user?.phone || '');
-  const [refCode, setRefCode] = useState('');
-  const [proofName, setProofName] = useState('');
-  const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(undefined);
+  const [accountName, setAccountName] = useState(
+    existingPayment?.accountName || (user ? `${user.first} ${user.last}` : ''),
+  );
+  const [accountNumber, setAccountNumber] = useState(
+    existingPayment?.accountNumber || user?.phone || '',
+  );
+  const [refCode, setRefCode] = useState(existingPayment?.ref || '');
+  const [proofName, setProofName] = useState(existingPayment?.proofName || '');
+  const [proofDataUrl, setProofDataUrl] = useState<string | undefined>(
+    existingPayment?.proofDataUrl,
+  );
   const [agreed, setAgreed] = useState(false);
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('payment');
   const [errorMsg, setErrorMsg] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
 
   useEffect(() => {
@@ -68,6 +80,26 @@ export function CheckoutPage({
     setAccountName((prev) => prev || `${user.first} ${user.last}`.trim());
     setAccountNumber((prev) => prev || user.phone || '');
   }, [user]);
+
+  useEffect(() => {
+    if (!existingPayment || submitted) return;
+    setMethod(existingPayment.method || 'E-wallet');
+    if (existingPayment.accountName) {
+      setAccountName((prev) => prev || existingPayment.accountName || '');
+    }
+    if (existingPayment.accountNumber) {
+      setAccountNumber((prev) => prev || existingPayment.accountNumber || '');
+    }
+    if (existingPayment.ref) {
+      setRefCode((prev) => prev || existingPayment.ref || '');
+    }
+    if (existingPayment.proofName) {
+      setProofName((prev) => prev || existingPayment.proofName || '');
+    }
+    if (existingPayment.proofDataUrl) {
+      setProofDataUrl((prev) => prev || existingPayment.proofDataUrl);
+    }
+  }, [existingPayment, submitted]);
 
   const isAuthorizedReservation =
     Boolean(user && reservation) &&
@@ -105,16 +137,24 @@ export function CheckoutPage({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setProofName(file.name);
+    setErrorMsg('');
     const compressed = await compressImageFile(file, {
       maxDimension: 1080,
       quality: 0.78,
     });
+    if (compressed.length > 340000) {
+      setErrorMsg(
+        'Selected attachment is too large for cloud sync. Please upload a screenshot image (PNG/JPG) under 250 KB.',
+      );
+      return;
+    }
+    setProofName(file.name);
     setProofDataUrl(compressed);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
     setErrorMsg('');
 
     if (!accountName.trim()) {
@@ -134,17 +174,33 @@ export function CheckoutPage({
       return;
     }
 
-    onSubmitPayment({
-      resId: reservation.id,
-      method,
-      accountName: accountName.trim(),
-      accountNumber: accountNumber.trim(),
-      ref: refCode.trim(),
-      proofName: proofName || `${method.toLowerCase().replace(/\s+/g, '_')}_proof.png`,
-      proofDataUrl,
-    });
-    setSubmitted(true);
+    setSubmitting(true);
+    try {
+      await onSubmitPayment({
+        resId: reservation.id,
+        method,
+        accountName: accountName.trim(),
+        accountNumber: accountNumber.trim(),
+        ref: refCode.trim(),
+        proofName: proofName || `${method.toLowerCase().replace(/\s+/g, '_')}_proof.png`,
+        proofDataUrl,
+      });
+      setSubmitted(true);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Could not submit payment proof. Please try again.',
+      );
+    } finally {
+      setSubmitting(false);
+    }
   };
+
+  const isTerminalReservation = ['Rejected', 'Cancelled', 'Completed'].includes(
+    reservation.status,
+  );
+  const isVerifiedPayment = existingPayment?.status === 'Verified';
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
@@ -155,22 +211,81 @@ export function CheckoutPage({
         <div className="mt-6 flex flex-wrap items-center gap-3 text-xs font-semibold">
           <span className="text-[#1E6B34]">1. Select dates ✓</span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
-          <span className={submitted ? 'text-[#1E6B34]' : 'text-[#6B47E9]'}>
-            2. Review and pay {submitted ? '✓' : ''}
+          <span className={submitted || isVerifiedPayment ? 'text-[#1E6B34]' : 'text-[#6B47E9]'}>
+            2. Review and pay {submitted || isVerifiedPayment ? '✓' : ''}
           </span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
-          <span className={submitted ? 'text-[#6B47E9]' : 'text-[#5B606B]'}>
-            3. Owner verification
+          <span className={isVerifiedPayment ? 'text-[#1E6B34]' : submitted ? 'text-[#6B47E9]' : 'text-[#5B606B]'}>
+            3. Owner verification {isVerifiedPayment ? '✓' : ''}
           </span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
-          <span className="text-[#5B606B]">4. Confirmed</span>
+          <span className={isVerifiedPayment ? 'text-[#1E6B34]' : 'text-[#5B606B]'}>
+            4. Confirmed
+          </span>
         </div>
 
         <h1 className="font-display mt-3 text-3xl font-extrabold tracking-tight text-[#1C1F26]">
           Review and pay
         </h1>
 
-        {submitted ? (
+        {isTerminalReservation && !submitted ? (
+          <div className="mt-6 rounded-2xl border border-[#E2E5EC] bg-white p-8">
+            <h2 className="font-display text-xl font-bold text-[#1C1F26]">
+              Reservation #{reservation.id} is {reservation.status.toLowerCase()}
+            </h2>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#4A4F5A]">
+              Payments can no longer be submitted for a {reservation.status.toLowerCase()} reservation. Review your booking summary or refund record in My bookings.
+            </p>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => onNavigate(`/bookings?receipt=${reservation.id}`)}
+                className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+              >
+                View booking receipt
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('/')}
+                className="h-10 rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] cursor-pointer"
+              >
+                Browse vehicles
+              </button>
+            </div>
+          </div>
+        ) : isVerifiedPayment && !submitted ? (
+          <div className="mt-6 rounded-2xl border border-[#B7DFC2] bg-white p-8">
+            <div className="flex items-start gap-4">
+              <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#1E6B34]" />
+              <div>
+                <h2 className="font-display text-xl font-bold text-[#1C1F26]">
+                  Payment already verified
+                </h2>
+                <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#4A4F5A]">
+                  Your {existingPayment.method} payment (Ref{' '}
+                  <strong className="font-mono-num text-[#1C1F26]">{existingPayment.ref}</strong>) for booking{' '}
+                  <strong className="font-mono-num">#{reservation.id}</strong> has already been verified.
+                </p>
+                <div className="mt-6 flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/bookings?receipt=${reservation.id}`)}
+                    className="h-10 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                  >
+                    Open verified receipt
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/')}
+                    className="h-10 rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] cursor-pointer"
+                  >
+                    Browse more vehicles
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : submitted ? (
           <div className="mt-6 rounded-2xl border border-[#B7DFC2] bg-white p-8">
             <div className="flex items-start gap-4">
               <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#1E6B34]" />
@@ -208,6 +323,11 @@ export function CheckoutPage({
               noValidate
               className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
             >
+              {existingPayment && existingPayment.status === 'Pending' && (
+                <div className="mb-4 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] p-3 text-xs text-[#78350F]">
+                  Payment proof <strong className="font-mono-num">{existingPayment.ref}</strong> is currently Pending review. Submitting below replaces your pending payment details.
+                </div>
+              )}
               <h2 className="font-display text-lg font-bold text-[#1C1F26]">
                 Payment method
               </h2>
@@ -408,9 +528,10 @@ export function CheckoutPage({
                   </button>
                   <button
                     type="submit"
-                    className="h-10 rounded-lg bg-[#6B47E9] px-6 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                    disabled={submitting}
+                    className="h-10 rounded-lg bg-[#6B47E9] px-6 text-sm font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 cursor-pointer"
                   >
-                    Submit payment
+                    {submitting ? 'Submitting payment...' : 'Submit payment'}
                   </button>
                   <button
                     type="button"
