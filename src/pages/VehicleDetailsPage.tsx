@@ -92,20 +92,69 @@ export function VehicleDetailsPage({
     return getVehicleBlockedRanges(vehicle, reservations);
   }, [vehicle, reservations]);
 
-  const calendarDays = useMemo(() => {
-    const base = new Date();
-    return Array.from({ length: 35 }, (_, idx) => {
-      const dateObj = new Date(base.getFullYear(), base.getMonth(), base.getDate() + idx);
+  const [calView, setCalView] = useState<{ year: number; month: number }>(() => {
+    const now = new Date();
+    return { year: now.getFullYear(), month: now.getMonth() };
+  });
+
+  const minMonthDate = useMemo(() => {
+    const d = new Date(today + 'T00:00:00');
+    return { year: d.getFullYear(), month: d.getMonth() };
+  }, [today]);
+
+  const maxMonthDate = useMemo(() => {
+    const d = new Date(maxBookingDate + 'T00:00:00');
+    return { year: d.getFullYear(), month: d.getMonth() };
+  }, [maxBookingDate]);
+
+  const canGoPrevMonth =
+    calView.year > minMonthDate.year ||
+    (calView.year === minMonthDate.year && calView.month > minMonthDate.month);
+
+  const canGoNextMonth =
+    calView.year < maxMonthDate.year ||
+    (calView.year === maxMonthDate.year && calView.month < maxMonthDate.month);
+
+  const calMonthLabel = useMemo(
+    () =>
+      new Date(calView.year, calView.month, 1).toLocaleDateString('en-US', {
+        month: 'long',
+        year: 'numeric',
+      }),
+    [calView],
+  );
+
+  const calendarCells = useMemo(() => {
+    const firstOfMonth = new Date(calView.year, calView.month, 1);
+    const leadingEmpty = firstOfMonth.getDay();
+    const daysInMonth = new Date(calView.year, calView.month + 1, 0).getDate();
+    const cells: Array<{
+      iso: string;
+      dayNum: number;
+      monthLabel: string;
+      isBooked: boolean;
+      isOutOfRange: boolean;
+    } | null> = [];
+
+    for (let i = 0; i < leadingEmpty; i += 1) {
+      cells.push(null);
+    }
+
+    for (let dayNum = 1; dayNum <= daysInMonth; dayNum += 1) {
+      const dateObj = new Date(calView.year, calView.month, dayNum);
       const iso = toISO(dateObj);
+      const isOutOfRange = iso < today || iso > maxBookingDate;
       const isBooked = blockedRanges.some((q) => q.start <= iso && iso <= q.end);
-      return {
+      cells.push({
         iso,
-        dayNum: dateObj.getDate(),
+        dayNum,
         monthLabel: dateObj.toLocaleDateString('en-US', { month: 'short' }),
         isBooked,
-      };
-    });
-  }, [blockedRanges]);
+        isOutOfRange,
+      });
+    }
+    return cells;
+  }, [blockedRanges, calView.month, calView.year, maxBookingDate, today]);
 
   if (!vehicle) {
     return (
@@ -122,7 +171,7 @@ export function VehicleDetailsPage({
               onClick={() => onNavigate('/')}
               className="mt-5 inline-flex h-10 items-center rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white cursor-pointer"
             >
-              Back to fleet catalog
+              Back to vehicles
             </button>
           </div>
         </div>
@@ -500,26 +549,73 @@ export function VehicleDetailsPage({
                 />
               </div>
 
-              {/* 35-day Availability Calendar */}
+              {/* Availability Calendar (current month up to 1 year ahead) */}
               <div className="rounded-xl border border-dashed border-[#D5D8DE] p-3.5">
-                <div className="flex items-center justify-between text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#1C1F26]">
                     <Calendar className="h-3.5 w-3.5 text-[#6B47E9]" />
                     Availability calendar
                   </span>
-                  <span className="text-[#5B606B]">Strikethrough: booked</span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={!canGoPrevMonth}
+                      aria-label="Previous month"
+                      onClick={() =>
+                        setCalView((prev) => {
+                          const d = new Date(prev.year, prev.month - 1, 1);
+                          return { year: d.getFullYear(), month: d.getMonth() };
+                        })
+                      }
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#D5D8DE] bg-white text-xs font-bold text-[#1C1F26] hover:border-[#6B47E9] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      ‹
+                    </button>
+                    <span className="min-w-[104px] text-center font-semibold text-[#1C1F26]">
+                      {calMonthLabel}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!canGoNextMonth}
+                      aria-label="Next month"
+                      onClick={() =>
+                        setCalView((prev) => {
+                          const d = new Date(prev.year, prev.month + 1, 1);
+                          return { year: d.getFullYear(), month: d.getMonth() };
+                        })
+                      }
+                      className="inline-flex h-6 w-6 items-center justify-center rounded border border-[#D5D8DE] bg-white text-xs font-bold text-[#1C1F26] hover:border-[#6B47E9] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      ›
+                    </button>
+                  </div>
                 </div>
-                <div className="mt-2.5 grid grid-cols-7 gap-1.5">
-                  {calendarDays.map((d) => {
+                <div className="mt-2.5 grid grid-cols-7 gap-1 text-center text-[10px] font-semibold text-[#7B8190]">
+                  {['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'].map((wd) => (
+                    <span key={wd}>{wd}</span>
+                  ))}
+                </div>
+                <div className="mt-1 grid grid-cols-7 gap-1.5">
+                  {calendarCells.map((d, idx) => {
+                    if (!d) {
+                      return <span key={`empty-${idx}`} aria-hidden="true" className="py-1.5" />;
+                    }
+                    const disabled = d.isBooked || d.isOutOfRange;
                     const inSelectedRange = Boolean(
-                      start && end && d.iso >= start && d.iso <= end,
+                      !disabled && start && end && d.iso >= start && d.iso <= end,
                     );
                     return (
                       <button
                         key={d.iso}
                         type="button"
-                        disabled={d.isBooked}
-                        title={`${d.monthLabel} ${d.dayNum} (${d.isBooked ? 'Booked' : 'Available'})`}
+                        disabled={disabled}
+                        title={`${d.monthLabel} ${d.dayNum} (${
+                          d.isBooked
+                            ? 'Booked / Blocked'
+                            : d.isOutOfRange
+                            ? 'Outside booking window'
+                            : 'Available'
+                        })`}
                         onClick={() => {
                           if (!start || (start && end)) {
                             setStart(d.iso);
@@ -535,6 +631,8 @@ export function VehicleDetailsPage({
                         className={`rounded-md py-1.5 text-center text-xs tabular-nums transition-colors ${
                           d.isBooked
                             ? 'cursor-not-allowed bg-[#E3E5EA] text-[#7D8392] line-through'
+                            : d.isOutOfRange
+                            ? 'cursor-not-allowed bg-[#F8F9FB] text-[#B4B9C4]'
                             : inSelectedRange
                             ? 'bg-[#6B47E9] font-bold text-white cursor-pointer'
                             : 'bg-[#F4F5F7] text-[#1C1F26] hover:bg-[#E4E0FA] cursor-pointer'
@@ -545,6 +643,9 @@ export function VehicleDetailsPage({
                     );
                   })}
                 </div>
+                <p className="mt-2 text-[11px] text-[#5B606B]">
+                  Strikethrough dates are booked or blocked · Up to 1 year ahead ({maxBookingDate})
+                </p>
               </div>
 
               {/* Price Breakdown */}

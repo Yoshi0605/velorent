@@ -103,9 +103,7 @@ export function CheckoutPage({
 
   const isAuthorizedReservation =
     Boolean(user && reservation) &&
-    (reservation!.userId === user!.id ||
-      (Boolean(user!.uid) && reservation!.ownerUid === user!.uid) ||
-      user!.role === 'admin');
+    (reservation!.userId === user!.id || user!.role === 'admin');
 
   if (!user || !reservation || !vehicle || !isAuthorizedReservation) {
     return (
@@ -294,7 +292,7 @@ export function CheckoutPage({
                   Payment proof submitted for verification
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#4A4F5A]">
-                  Your reference <strong className="font-mono-num text-[#1C1F26]">{refCode}</strong> ({method}) for booking <strong className="font-mono-num">#{reservation.id}</strong> has been logged. The vehicle owner will review your proof and update your reservation status.
+                  Your reference <strong className="font-mono-num text-[#1C1F26]">{refCode}</strong> ({method}) for booking <strong className="font-mono-num">#{reservation.id}</strong> has been logged. The car owner will review your proof and update your reservation status.
                 </p>
                 <div className="mt-6 flex flex-wrap gap-3">
                   <button
@@ -452,7 +450,7 @@ export function CheckoutPage({
                   </div>
                   <ul className="list-disc pl-4 space-y-1 text-[11px] text-[#5B606B]">
                     <li>
-                      Submitted payments stay <strong>Pending</strong> until verified by the fleet owner against your reference number.
+                      Submitted payments stay <strong>Pending</strong> until verified by the car owner against your reference number.
                     </li>
                     <li>
                       If your reservation or payment is rejected, a clear reason and <strong>automatic full refund record</strong> will appear in My bookings.
@@ -606,6 +604,7 @@ export function CheckoutPage({
         onTabChange={setPolicyTab}
         onClose={() => setPolicyOpen(false)}
         onAccept={() => setAgreed(true)}
+        showPaymentTerms
       />
 
       <Footer onNavigate={onNavigate} />

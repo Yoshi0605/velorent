@@ -14,6 +14,7 @@ export interface VehicleGallery {
 
 export interface Vehicle {
   id: number;
+  ownerId?: number;
   brand: string;
   model: string;
   year: number;
@@ -33,16 +34,14 @@ export interface Vehicle {
   blocked: string[];
   imageUrl?: string;
   gallery?: VehicleGallery;
-  ownerUid?: string;
 }
 
 export interface User {
   id: number;
-  uid?: string;
   first: string;
   last: string;
   email: string;
-  password: string;
+  password?: string;
   phone: string;
   license: string;
   licenseExpiry?: string;
@@ -71,7 +70,6 @@ export type ReservationStatus =
 export interface Reservation {
   id: number;
   userId: number;
-  ownerUid?: string;
   vehicleId: number;
   start: string;
   end: string;
@@ -92,7 +90,6 @@ export interface AvailabilitySlot {
   start: string;
   end: string;
   status: ReservationStatus;
-  ownerUid?: string;
 }
 
 export type PaymentMethod = 'E-wallet' | 'Credit/Debit Card' | 'Bank transfer';
@@ -102,7 +99,6 @@ export interface Payment {
   id: number;
   resId: number;
   userId: number;
-  ownerUid?: string;
   method: PaymentMethod;
   accountName?: string;
   accountNumber?: string;
@@ -124,7 +120,6 @@ export interface Feedback {
   reservationId: number;
   vehicleId: number;
   userId: number;
-  ownerUid?: string;
   userName: string;
   rating: number;
   driverRating?: number;
@@ -144,10 +139,8 @@ export type NotificationKind =
 
 export interface AppNotification {
   id: string;
-  recipientUid?: string;
   recipientUserId?: number;
   recipientRole: 'customer' | 'admin';
-  senderUid?: string;
   title: string;
   message: string;
   reason?: string;
@@ -164,5 +157,12 @@ export interface VeloRentDB {
   reservations: Reservation[];
   payments: Payment[];
   feedbacks: Feedback[];
-  notifications?: AppNotification[];
+  notifications: AppNotification[];
+}
+
+export interface BootstrapResponse extends VeloRentDB {
+  user: User | null;
+  hasAdmin: boolean;
+  requiresInviteForAdminSignup: boolean;
+  availabilitySlots: AvailabilitySlot[];
 }

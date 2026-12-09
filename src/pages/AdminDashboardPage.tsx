@@ -34,13 +34,13 @@ import {
   countDays,
   expandDateRange,
   formatPeso,
+  getOneYearLaterISO,
   getTodayISO,
 } from '../store/velorentStore';
 import { VehicleMedia } from '../components/VehicleMedia';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { NotificationBell } from '../components/NotificationBell';
 import { PasswordInput } from '../components/PasswordInput';
-import { FIREBASE_AUTH_PROVIDERS_URL } from '../firebase';
 import { compressImageFile } from '../utils/compressImage';
 
 export type AdminTab =
@@ -62,13 +62,6 @@ interface AdminDashboardPageProps {
   deepLinkTick?: number;
   liveNotice?: { type: string; summary: string; at: string } | null;
   onDismissNotice?: () => void;
-  isCloudConnected?: boolean;
-  needsOwnerEmailVerification?: boolean;
-  isFirebaseSignedIn?: boolean;
-  authSyncTip?: { message: string; showProvidersLink?: boolean } | null;
-  onDismissAuthSyncTip?: () => void;
-  onSendVerificationEmail?: () => Promise<void>;
-  onRefreshVerification?: () => Promise<{ verified: boolean; message: string }>;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSaveVehicle: (vehicle: Omit<Vehicle, 'id'> & { id?: number }) => void;
@@ -106,6 +99,11 @@ interface AdminDashboardPageProps {
   }) => void;
   onChangePassword: (currentPw: string, newPw: string) => Promise<boolean>;
   onUpdateUserRole?: (userId: number, role: 'admin' | 'customer') => void;
+  availabilityCount?: number;
+  feedbacksCount?: number;
+  notificationsCount?: number;
+  onResetBookingsAndCalendar?: () => Promise<{ deletedCount: number }>;
+  onResetAllRecords?: () => Promise<{ deletedCount: number }>;
 }
 
 export function AdminDashboardPage({
@@ -119,13 +117,6 @@ export function AdminDashboardPage({
   deepLinkTick = 0,
   liveNotice,
   onDismissNotice,
-  isCloudConnected = false,
-  needsOwnerEmailVerification = false,
-  isFirebaseSignedIn = false,
-  authSyncTip,
-  onDismissAuthSyncTip,
-  onSendVerificationEmail,
-  onRefreshVerification,
   onNavigate,
   onLogout,
   onSaveVehicle,
@@ -138,6 +129,11 @@ export function AdminDashboardPage({
   onUpdateProfile,
   onChangePassword,
   onUpdateUserRole,
+  availabilityCount = 0,
+  feedbacksCount = 0,
+  notificationsCount = 0,
+  onResetBookingsAndCalendar,
+  onResetAllRecords,
 }: AdminDashboardPageProps) {
   const [tab, setTab] = useState<AdminTab>(initialTab || 'overview');
   const [period, setPeriod] = useState<'month' | 'all'>('all');
@@ -202,8 +198,9 @@ export function AdminDashboardPage({
     | null
   >(null);
 
-  const [verifyBusy, setVerifyBusy] = useState(false);
-  const [verifyStatusMsg, setVerifyStatusMsg] = useState('');
+  const [confirmResetKind, setConfirmResetKind] = useState<'all' | 'bookings' | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetStatusMsg, setResetStatusMsg] = useState('');
 
   useEffect(() => {
     if (initialTab) {
@@ -341,13 +338,8 @@ export function AdminDashboardPage({
           <p className="text-xs font-semibold text-[#6B47E9]">Owner &amp; Admin Portal</p>
           <h1 className="font-display mt-1 text-2xl font-extrabold">Admin sign-in required</h1>
           <p className="mt-2 text-sm text-[#5B606B]">
-            Log in with an owner/admin email &amp; password account to manage fleet listings, approve reservations, and verify payment proofs.
+            Log in with a car owner/admin email &amp; password account to manage vehicle listings, approve reservations, and verify payment proofs.
           </p>
-          {authSyncTip && (
-            <div className="mt-4 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-left text-xs text-[#4A4F5A]">
-              {authSyncTip.message}
-            </div>
-          )}
           <div className="mt-6 flex flex-wrap justify-center gap-3">
             <button
               type="button"
@@ -361,7 +353,7 @@ export function AdminDashboardPage({
               onClick={() => onNavigate('/')}
               className="h-10 rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] cursor-pointer"
             >
-              Back to fleet
+              Browse vehicles
             </button>
           </div>
         </div>
@@ -505,11 +497,7 @@ export function AdminDashboardPage({
       last: admLast.trim(),
       phone: admPhone.trim() || '0917 555 0000',
       license: admLicense.trim().toUpperCase() || 'OWNER-ADMIN',
-      licenseStatus: isCloudConnected
-        ? 'Verified'
-        : user?.licenseStatus === 'Verified'
-        ? 'Verified'
-        : 'Pending',
+      licenseStatus: 'Verified',
       address: admAddress.trim() || 'Metro Manila Hub',
     });
     setAdmSavedMsg('Owner credentials saved and synced.');
@@ -541,6 +529,44 @@ export function AdminDashboardPage({
       setAdmPwMsg('Admin password updated and synced.');
     } finally {
       setAdmPwBusy(false);
+    }
+  };
+
+  const executeResetRecords = async (kind: 'all' | 'bookings') => {
+    const fn = kind === 'all' ? onResetAllRecords : onResetBookingsAndCalendar;
+    if (!fn) return;
+    setResetBusy(true);
+    setResetStatusMsg('');
+    try {
+      const result = await fn();
+      setConfirmResetKind(null);
+      setDetailModal(null);
+      setSelectedResId(null);
+      setSelectedPayId(null);
+      if (kind === 'all') {
+        setSelectedCustId(null);
+      }
+      if (kind === 'all') {
+        setResetStatusMsg(
+          result.deletedCount > 0
+            ? `Removed ${result.deletedCount} records (vehicles, calendar slots, bookings, payments, reviews, notifications, and other accounts) across the centralized database.`
+            : 'All vehicle, calendar, booking, payment, review, and user records are already clean.',
+        );
+      } else {
+        setResetStatusMsg(
+          result.deletedCount > 0
+            ? `Cleared ${result.deletedCount} bookings, availability calendar items, payments, reviews, and notifications across all devices.`
+            : 'All bookings, availability calendar blocks, payments, reviews, and notifications are already clean.',
+        );
+      }
+    } catch (err) {
+      setResetStatusMsg(
+        err instanceof Error
+          ? err.message
+          : 'Unable to clear records right now. Please try again.',
+      );
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -638,7 +664,7 @@ export function AdminDashboardPage({
     .filter((p) => p.refundStatus === 'Refunded' || p.status === 'Refunded')
     .reduce((sum, p) => sum + (p.refundAmount ?? p.amount), 0);
 
-  const ownerFullName = `${user.first} ${user.last}`.trim() || 'Fleet Owner';
+  const ownerFullName = `${user.first} ${user.last}`.trim() || 'Car Owner';
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26] lg:grid lg:grid-cols-[256px_1fr]">
@@ -772,115 +798,6 @@ export function AdminDashboardPage({
             <NotificationBell onNavigate={onNavigate} />
           </div>
         </header>
-
-        {authSyncTip && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs text-[#1C1F26]">
-            <span>
-              {authSyncTip.message}{' '}
-              {authSyncTip.showProvidersLink && (
-                <a
-                  href={FIREBASE_AUTH_PROVIDERS_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-[#6B47E9] underline"
-                >
-                  Open Firebase Auth Providers &rarr;
-                </a>
-              )}
-            </span>
-            {onDismissAuthSyncTip && (
-              <button
-                type="button"
-                onClick={onDismissAuthSyncTip}
-                className="font-semibold text-[#5B606B] hover:text-[#1C1F26] cursor-pointer"
-              >
-                Dismiss
-              </button>
-            )}
-          </div>
-        )}
-
-        {!isCloudConnected && needsOwnerEmailVerification && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] px-4 py-3 text-xs text-[#1C1F26]">
-            <div className="space-y-1">
-              <p className="font-semibold text-[#4A2FC7]">
-                Verify your owner email to activate cross-device Vercel sync
-              </p>
-              <p className="text-[#5B606B]">
-                Open the verification link sent to{' '}
-                <span className="font-semibold text-[#1C1F26]">{user.email}</span>, then click refresh so fleet, reservation, and customer updates sync live to every device.
-              </p>
-              {verifyStatusMsg && (
-                <p className="font-semibold text-[#4A2FC7]">{verifyStatusMsg}</p>
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              {onSendVerificationEmail && (
-                <button
-                  type="button"
-                  disabled={verifyBusy}
-                  onClick={async () => {
-                    setVerifyBusy(true);
-                    setVerifyStatusMsg('');
-                    try {
-                      await onSendVerificationEmail();
-                      setVerifyStatusMsg(
-                        `Verification link sent to ${user.email}. Check inbox or spam, then click Refresh sync.`,
-                      );
-                    } catch {
-                      setVerifyStatusMsg(
-                        'Could not send email right now. Please wait a moment and try again.',
-                      );
-                    } finally {
-                      setVerifyBusy(false);
-                    }
-                  }}
-                  className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                >
-                  Send verification email
-                </button>
-              )}
-              {onRefreshVerification && (
-                <button
-                  type="button"
-                  disabled={verifyBusy}
-                  onClick={async () => {
-                    setVerifyBusy(true);
-                    try {
-                      const res = await onRefreshVerification();
-                      setVerifyStatusMsg(res.message);
-                    } catch {
-                      setVerifyStatusMsg('Unable to check verification status right now.');
-                    } finally {
-                      setVerifyBusy(false);
-                    }
-                  }}
-                  className="h-8 rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                >
-                  {verifyBusy ? 'Checking...' : "I've verified — refresh sync"}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-
-        {!isCloudConnected && !needsOwnerEmailVerification && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-4 py-2.5 text-xs text-[#78350F]">
-            <span>
-              {isFirebaseSignedIn
-                ? 'Signed in to Firebase, waiting for primary owner (jhonrouvickatienza@gmail.com) promotion under Customers to sync Admin changes across all Vercel devices.'
-                : 'Using local browser storage only. Enable Email/Password in Firebase Auth and sign in with your verified owner account to sync across all devices on Vercel.'}
-            </span>
-            <a
-              href={FIREBASE_AUTH_PROVIDERS_URL}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex h-8 items-center rounded-lg bg-[#6B47E9] px-3 text-xs font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap"
-            >
-              Firebase Auth Providers
-            </a>
-          </div>
-        )}
 
         {liveNotice && (
           <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs text-[#1C1F26]">
@@ -1051,11 +968,7 @@ export function AdminDashboardPage({
                         .reverse()
                         .slice(0, 6)
                         .map((r) => {
-                          const cust = users.find(
-                            (u) =>
-                              u.id === r.userId ||
-                              (Boolean(r.ownerUid) && u.uid === r.ownerUid),
-                          );
+                          const cust = users.find((u) => u.id === r.userId);
                           const veh = vehicles.find((v) => v.id === r.vehicleId);
                           return (
                             <tr key={r.id} className="hover:bg-[#F9FAFB]">
@@ -1396,6 +1309,12 @@ export function AdminDashboardPage({
                     <div className="min-w-[155px]">
                       <label className="mb-1 block text-xs text-[#5B606B]">From</label>
                       <ThemedDatePicker
+                        min={getTodayISO()}
+                        max={getOneYearLaterISO()}
+                        yearRange={[
+                          Number(getTodayISO().slice(0, 4)),
+                          Number(getOneYearLaterISO().slice(0, 4)),
+                        ]}
                         value={blockFrom}
                         rangeStart={blockFrom}
                         rangeEnd={blockTo}
@@ -1411,7 +1330,12 @@ export function AdminDashboardPage({
                     <div className="min-w-[155px]">
                       <label className="mb-1 block text-xs text-[#5B606B]">To</label>
                       <ThemedDatePicker
-                        min={blockFrom}
+                        min={blockFrom || getTodayISO()}
+                        max={getOneYearLaterISO()}
+                        yearRange={[
+                          Number(getTodayISO().slice(0, 4)),
+                          Number(getOneYearLaterISO().slice(0, 4)),
+                        ]}
                         value={blockTo}
                         rangeStart={blockFrom}
                         rangeEnd={blockTo}
@@ -1513,7 +1437,59 @@ export function AdminDashboardPage({
                     <option value="Available">Available</option>
                     <option value="Unavailable">Unavailable</option>
                   </select>
+                  {onResetAllRecords &&
+                    (vehicles.length > 0 ||
+                      reservations.length > 0 ||
+                      payments.length > 0 ||
+                      availabilityCount > 0 ||
+                      feedbacksCount > 0 ||
+                      notificationsCount > 0 ||
+                      users.filter((u) => u.id !== user.id).length > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmResetKind((prev) => (prev === 'all' ? null : 'all'));
+                          setResetStatusMsg('');
+                        }}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#F1C5C2] bg-white px-3.5 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Clear all records</span>
+                      </button>
+                    )}
                 </div>
+
+                {confirmResetKind === 'all' && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F2C6C2] bg-[#FEF2F2] p-4 text-xs text-[#7F1D1D]">
+                    <span>
+                      Permanently remove all existing vehicles, availability calendar slots, reservations, payments, reviews, notifications, and other user records across all devices?
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => void executeResetRecords('all')}
+                        className="h-8 rounded-lg bg-[#B3261E] px-3 font-semibold text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                      >
+                        {resetBusy ? 'Clearing...' : 'Confirm fresh start'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={resetBusy}
+                        onClick={() => setConfirmResetKind(null)}
+                        className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 font-semibold text-[#1C1F26] cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {resetStatusMsg && (
+                  <div className="rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs font-semibold text-[#4A2FC7]">
+                    {resetStatusMsg}
+                  </div>
+                )}
 
                 <div className="overflow-x-auto rounded-2xl border border-[#E2E5EC] bg-white">
                   <table className="w-full border-collapse text-left text-sm">
@@ -1678,11 +1654,7 @@ export function AdminDashboardPage({
                       </tr>
                     ) : (
                       filteredReservations.map((r) => {
-                        const cust = users.find(
-                          (u) =>
-                            u.id === r.userId ||
-                            (Boolean(r.ownerUid) && u.uid === r.ownerUid),
-                        );
+                        const cust = users.find((u) => u.id === r.userId);
                         const veh = vehicles.find((v) => v.id === r.vehicleId);
                         const selected = activeRes?.id === r.id;
                         return (
@@ -1725,11 +1697,7 @@ export function AdminDashboardPage({
               <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
                 {activeRes ? (
                   (() => {
-                    const cust = users.find(
-                      (u) =>
-                        u.id === activeRes.userId ||
-                        (Boolean(activeRes.ownerUid) && u.uid === activeRes.ownerUid),
-                    );
+                    const cust = users.find((u) => u.id === activeRes.userId);
                     const veh = vehicles.find((v) => v.id === activeRes.vehicleId);
                     const pay = payments.find((p) => p.resId === activeRes.id);
                     const days = countDays(activeRes.start, activeRes.end);
@@ -2060,11 +2028,7 @@ export function AdminDashboardPage({
                       </tr>
                     ) : (
                       filteredPayments.map((p) => {
-                        const cust = users.find(
-                          (u) =>
-                            u.id === p.userId ||
-                            (Boolean(p.ownerUid) && u.uid === p.ownerUid),
-                        );
+                        const cust = users.find((u) => u.id === p.userId);
                         const selected = activePay?.id === p.id;
                         return (
                           <tr
@@ -2104,11 +2068,7 @@ export function AdminDashboardPage({
               <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
                 {activePay ? (
                   (() => {
-                    const cust = users.find(
-                      (u) =>
-                        u.id === activePay.userId ||
-                        (Boolean(activePay.ownerUid) && u.uid === activePay.ownerUid),
-                    );
+                    const cust = users.find((u) => u.id === activePay.userId);
                     return (
                       <div className="space-y-4">
                         <div>
@@ -2634,7 +2594,7 @@ export function AdminDashboardPage({
 
               <div>
                 <label htmlFor="adm-address" className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                  Primary fleet hub / office address
+                  Primary pickup hub / office address
                 </label>
                 <input
                   id="adm-address"
@@ -2678,7 +2638,7 @@ export function AdminDashboardPage({
                     Security &amp; Password
                   </h2>
                   <p className="mt-1 text-xs text-[#5B606B]">
-                    Change your login password (syncs to Firebase Auth for email/password accounts).
+                    Change your login password across all devices.
                   </p>
                 </div>
 
@@ -2727,75 +2687,113 @@ export function AdminDashboardPage({
 
               <div className="rounded-2xl border border-[#E2E5EC] bg-white p-6 space-y-2.5 text-xs">
                 <h3 className="font-display text-base font-bold text-[#1C1F26]">
-                  Real-time sync status
+                  Centralized database sync
                 </h3>
-                <p className={isCloudConnected ? 'font-semibold text-[#1E6B34]' : 'font-semibold text-[#B45309]'}>
-                  {isCloudConnected
-                    ? 'Connected to Firebase Firestore (syncing live across all Vercel devices)'
-                    : needsOwnerEmailVerification
-                    ? 'Email verification pending before Cloud Admin sync activates'
-                    : isFirebaseSignedIn
-                    ? 'Firebase signed in (waiting for primary owner promotion under Customers)'
-                    : 'Local browser storage mode (enable Email/Password Auth for cross-device sync)'}
+                <p className="font-semibold text-[#1E6B34]">
+                  Connected to centralized SQL database (synced across all devices)
                 </p>
-                {needsOwnerEmailVerification && (
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    {onSendVerificationEmail && (
-                      <button
-                        type="button"
-                        disabled={verifyBusy}
-                        onClick={async () => {
-                          setVerifyBusy(true);
-                          try {
-                            await onSendVerificationEmail();
-                            setVerifyStatusMsg(`Verification link sent to ${user.email}.`);
-                          } catch {
-                            setVerifyStatusMsg('Unable to send verification link right now.');
-                          } finally {
-                            setVerifyBusy(false);
-                          }
-                        }}
-                        className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                      >
-                        Send verification email
-                      </button>
-                    )}
-                    {onRefreshVerification && (
-                      <button
-                        type="button"
-                        disabled={verifyBusy}
-                        onClick={async () => {
-                          setVerifyBusy(true);
-                          try {
-                            const res = await onRefreshVerification();
-                            setVerifyStatusMsg(res.message);
-                          } finally {
-                            setVerifyBusy(false);
-                          }
-                        }}
-                        className="h-8 rounded-lg bg-[#6B47E9] px-3 font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                      >
-                        Refresh verification status
-                      </button>
-                    )}
-                  </div>
-                )}
-                {verifyStatusMsg && (
-                  <p className="font-semibold text-[#4A2FC7]">{verifyStatusMsg}</p>
-                )}
                 <p className="leading-relaxed text-[#5B606B]">
-                  To sync customer bookings, vehicles, and approvals across separate Vercel devices without Google Sign-In, make sure the{' '}
-                  <a
-                    href={FIREBASE_AUTH_PROVIDERS_URL}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-semibold text-[#6B47E9] underline"
-                  >
-                    Email/Password sign-in provider
-                  </a>{' '}
-                  is enabled in Firebase Authentication.
+                  All accounts, vehicle listings, availability calendars, reservations, payments, and notifications share one central database without third-party sign-in redirects.
                 </p>
               </div>
+
+              {(onResetAllRecords || onResetBookingsAndCalendar) && (
+                <div className="rounded-2xl border border-[#F2C6C2] bg-white p-6 space-y-3 text-xs">
+                  <h3 className="font-display text-base font-bold text-[#1C1F26]">
+                    Start fresh &amp; clear existing records
+                  </h3>
+                  <p className="leading-relaxed text-[#5B606B]">
+                    Wipe old availability calendar slots, bookings, payments, reviews, notifications, or all vehicle listings so every device starts clean on the centralized database.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3 text-[11px] sm:grid-cols-3">
+                    <span>
+                      Vehicles: <strong className="font-mono-num text-[#1C1F26]">{vehicles.length}</strong>
+                    </span>
+                    <span>
+                      Calendar blocks:{' '}
+                      <strong className="font-mono-num text-[#1C1F26]">
+                        {availabilityCount + vehicles.reduce((s, v) => s + v.blocked.length, 0)}
+                      </strong>
+                    </span>
+                    <span>
+                      Bookings: <strong className="font-mono-num text-[#1C1F26]">{reservations.length}</strong>
+                    </span>
+                    <span>
+                      Payments: <strong className="font-mono-num text-[#1C1F26]">{payments.length}</strong>
+                    </span>
+                    <span>
+                      Reviews: <strong className="font-mono-num text-[#1C1F26]">{feedbacksCount}</strong>
+                    </span>
+                    <span>
+                      Notifications:{' '}
+                      <strong className="font-mono-num text-[#1C1F26]">{notificationsCount}</strong>
+                    </span>
+                  </div>
+                  {resetStatusMsg && (
+                    <p className="font-semibold text-[#1E6B34]">{resetStatusMsg}</p>
+                  )}
+                  {confirmResetKind ? (
+                    <div className="space-y-2 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3">
+                      <p className="font-semibold text-[#7F1D1D]">
+                        {confirmResetKind === 'all'
+                          ? 'Confirm complete reset? This removes all vehicles, availability calendar slots, bookings, payments, reviews, notifications, and other user profiles.'
+                          : 'Confirm calendar & bookings reset? This removes all availability calendar slots, bookings, payments, reviews, notifications, and unblocks all vehicle dates while keeping your listed cars.'}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={resetBusy}
+                          onClick={() => void executeResetRecords(confirmResetKind)}
+                          className="h-9 rounded-lg bg-[#B3261E] px-4 font-semibold text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                        >
+                          {resetBusy
+                            ? 'Clearing records...'
+                            : confirmResetKind === 'all'
+                            ? 'Yes, clear everything now'
+                            : 'Yes, clear bookings & calendar'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={resetBusy}
+                          onClick={() => setConfirmResetKind(null)}
+                          className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 font-semibold text-[#1C1F26] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap gap-2">
+                      {onResetBookingsAndCalendar && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmResetKind('bookings');
+                            setResetStatusMsg('');
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-4 font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Clear bookings, calendar &amp; payments</span>
+                        </button>
+                      )}
+                      {onResetAllRecords && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmResetKind('all');
+                            setResetStatusMsg('');
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#F1C5C2] bg-white px-4 font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Clear all vehicles &amp; records</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -3039,11 +3037,7 @@ export function AdminDashboardPage({
                   </div>
                 );
               }
-              const cust = users.find(
-                (u) =>
-                  u.id === resItem.userId ||
-                  (Boolean(resItem.ownerUid) && u.uid === resItem.ownerUid),
-              );
+              const cust = users.find((u) => u.id === resItem.userId);
               const veh = vehicles.find((v) => v.id === resItem.vehicleId);
               const pay = payments.find((p) => p.resId === resItem.id);
               const days = countDays(resItem.start, resItem.end);
@@ -3306,11 +3300,7 @@ export function AdminDashboardPage({
                   </div>
                 );
               }
-              const cust = users.find(
-                (u) =>
-                  u.id === pay.userId ||
-                  (Boolean(pay.ownerUid) && u.uid === pay.ownerUid),
-              );
+              const cust = users.find((u) => u.id === pay.userId);
 
               return (
                 <>

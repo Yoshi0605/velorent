@@ -67,11 +67,7 @@ export function BookingsPage({
 
   const myReservations = user
     ? reservations
-        .filter(
-          (r) =>
-            r.userId === user.id ||
-            (Boolean(user.uid) && r.ownerUid === user.uid),
-        )
+        .filter((r) => r.userId === user.id)
         .slice()
         .sort((a, b) => b.id - a.id)
     : [];
@@ -105,11 +101,7 @@ export function BookingsPage({
 
   const myPayments = user
     ? payments
-        .filter(
-          (p) =>
-            p.userId === user.id ||
-            (Boolean(user.uid) && p.ownerUid === user.uid),
-        )
+        .filter((p) => p.userId === user.id)
         .filter((p) => (payFilter === 'All' ? true : p.status === payFilter))
         .slice()
         .sort((a, b) => b.id - a.id)
@@ -371,7 +363,7 @@ export function BookingsPage({
                             res.status === 'Rejected'
                               ? res.rejectionReason ||
                                 res.adminNote ||
-                                'Declined by fleet owner'
+                                'Declined by car owner'
                               : '';
 
                           return (
@@ -733,7 +725,7 @@ export function BookingsPage({
                           <span className="text-[#A78BFA]">Velo</span>Rent
                         </div>
                         <p className="mt-0.5 text-[11px] text-[#D1D5DB]">
-                          Metro Manila Car &amp; Chauffeur Fleet Mobility
+                          Metro Manila Car &amp; Chauffeur Mobility
                         </p>
                       </div>
                       <div className="text-left sm:text-right">
@@ -862,7 +854,7 @@ export function BookingsPage({
                         <p className="mt-1 leading-relaxed">
                           {receiptRes.rejectionReason ||
                             receiptRes.adminNote ||
-                            'Declined by the fleet owner.'}
+                            'Declined by the car owner.'}
                         </p>
                       </div>
                     )}
@@ -948,7 +940,7 @@ export function BookingsPage({
                     {/* Official Receipt Footer */}
                     <div className="border-t border-dashed border-[#D5D8DE] pt-3 text-center text-[11px] text-[#5B606B]">
                       <p className="font-semibold text-[#1C1F26]">
-                        VeloRent Fleet Operations · Metro Manila, Philippines
+                        VeloRent Car Rental Operations · Metro Manila, Philippines
                       </p>
                       <p className="mt-0.5">
                         Digital transaction receipt · Verified via VeloRent Portal ({receiptCode})

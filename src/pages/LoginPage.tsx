@@ -1,17 +1,14 @@
 import { useState } from 'react';
 import { User } from '../types';
-import { DEMO_SIGNIN_PRESETS } from '../store/velorentStore';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
-import { formatEmailAuthError } from '../utils/authErrorMessages';
 
 interface LoginPageProps {
   user: User | null;
   onNavigate: (path: string) => void;
   onLogout: () => void;
-  onLogin: (email: string, password: string) => Promise<User | null>;
-  onSendPasswordReset?: (email: string) => Promise<void>;
+  onLogin: (email: string, password: string, rememberMe?: boolean) => Promise<User>;
 }
 
 export function LoginPage({
@@ -19,7 +16,6 @@ export function LoginPage({
   onNavigate,
   onLogout,
   onLogin,
-  onSendPasswordReset,
 }: LoginPageProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -27,9 +23,6 @@ export function LoginPage({
   const [emailErr, setEmailErr] = useState('');
   const [pwErr, setPwErr] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
-  const [resetBusy, setResetBusy] = useState(false);
-  const [resetMsg, setResetMsg] = useState('');
-  const [resetErr, setResetErr] = useState('');
 
   const routeAfterAuth = (logged: User) => {
     if (logged.role === 'admin') {
@@ -52,46 +45,17 @@ export function LoginPage({
 
     setLoginBusy(true);
     try {
-      const logged = await onLogin(em, password);
-      if (!logged) {
-        setPwErr('Incorrect email or password.');
-        return;
-      }
+      const logged = await onLogin(em, password, rememberMe);
       routeAfterAuth(logged);
-    } catch {
-      setPwErr('Unable to sign in right now. Please try again.');
+    } catch (err) {
+      setPwErr(
+        err instanceof Error && err.message
+          ? err.message
+          : 'Incorrect email or password.',
+      );
     } finally {
       setLoginBusy(false);
     }
-  };
-
-  const handleForgotPassword = async () => {
-    if (!onSendPasswordReset) return;
-    const em = email.trim();
-    setResetMsg('');
-    setResetErr('');
-    if (!/^\S+@\S+\.\S+$/.test(em)) {
-      setEmailErr('Enter your account email first to receive a password reset link.');
-      return;
-    }
-    setResetBusy(true);
-    try {
-      await onSendPasswordReset(em);
-      setResetMsg(`Password reset email sent to ${em}. Check your inbox or spam folder.`);
-    } catch (err) {
-      setResetErr(formatEmailAuthError(err));
-    } finally {
-      setResetBusy(false);
-    }
-  };
-
-  const fillDemo = (demoEmail: string, demoPw: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPw);
-    setEmailErr('');
-    setPwErr('');
-    setResetMsg('');
-    setResetErr('');
   };
 
   return (
@@ -103,32 +67,8 @@ export function LoginPage({
           <p className="text-xs font-semibold text-[#6B47E9]">Welcome back</p>
           <h1 className="font-display mt-1 text-2xl font-extrabold">Log in to VeloRent</h1>
           <p className="mt-1 text-sm text-[#5B606B]">
-            Access your vehicle reservations, payment proofs, or owner fleet dashboard across devices.
+            Sign in with your registered email and password, or create a new account first.
           </p>
-
-          <div className="mt-5 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-3.5 text-xs text-[#4A4F5A]">
-            <p className="font-semibold text-[#1C1F26]">Demo quick-fill for Sign In</p>
-            <p className="mt-0.5 text-[11px] text-[#5B606B]">
-              Valid test accounts ready for Sign In (auto-registers cleanly on first use):
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {DEMO_SIGNIN_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  onClick={() => fillDemo(preset.email, preset.password)}
-                  className="rounded-lg border border-[#D5D8DE] bg-white px-3 py-1.5 text-left font-medium text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                >
-                  <span className="block font-semibold">
-                    {preset.label}: {preset.email}
-                  </span>
-                  <span className="font-mono-num block text-[10px] text-[#5B606B]">
-                    Password: {preset.password}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </div>
 
           <form onSubmit={(e) => void handleSubmit(e)} noValidate className="mt-5 space-y-4">
             <div>
@@ -172,23 +112,10 @@ export function LoginPage({
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="h-4 w-4 accent-[#6B47E9]"
                 />
-                <span>Remember me</span>
+                <span>Keep me signed in</span>
               </label>
-              {onSendPasswordReset && (
-                <button
-                  type="button"
-                  disabled={resetBusy}
-                  onClick={() => {
-                    void handleForgotPassword();
-                  }}
-                  className="font-semibold text-[#6B47E9] hover:underline disabled:opacity-60 cursor-pointer"
-                >
-                  {resetBusy ? 'Sending reset link...' : 'Forgot password?'}
-                </button>
-              )}
+              <span className="text-[11px] text-[#7B8190]">Synced across devices</span>
             </div>
-            {resetErr && <p className="text-xs text-[#B3261E]">{resetErr}</p>}
-            {resetMsg && <p className="text-xs font-medium text-[#1E6B34]">{resetMsg}</p>}
 
             <button
               type="submit"

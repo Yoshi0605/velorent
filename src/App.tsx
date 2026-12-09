@@ -5,7 +5,6 @@
 
 import { useMemo } from 'react';
 import { MotionConfig } from 'motion/react';
-import { FIREBASE_AUTH_PROVIDERS_URL } from './firebase';
 import { HomePage } from './pages/HomePage';
 import { VehicleDetailsPage } from './pages/VehicleDetailsPage';
 import { CheckoutPage } from './pages/CheckoutPage';
@@ -25,7 +24,7 @@ function HydratingRouteShell({
   currentPath,
   onNavigate,
   onLogout,
-  label = 'Restoring your VeloRent session...',
+  label = 'Loading VeloRent...',
 }: {
   currentPath: string;
   onNavigate: (path: string) => void;
@@ -56,25 +55,20 @@ export default function App() {
     appReady,
     db,
     currentUser,
-    fbUser,
-    isFirebaseAdmin,
-    needsOwnerEmailVerification,
+    hasAdmin,
+    requiresInviteForAdminSignup,
+    availabilitySlots,
     calendarReservations,
     visibleNotifications,
     popupNotification,
     setPopupNotification,
     liveNotice,
     setLiveNotice,
-    storageWarning,
-    setStorageWarning,
-    authSyncTip,
-    setAuthSyncTip,
+    actionError,
+    setActionError,
     handleLogin,
     handleSignup,
     handleLogout,
-    handleSendVerificationEmail,
-    handleRefreshCloudVerification,
-    handleSendPasswordReset,
     handleMarkNotificationRead,
     handleMarkAllNotificationsRead,
     handleCreateReservation,
@@ -91,6 +85,8 @@ export default function App() {
     handleUpdateCustomerBan,
     handleUpdateUserRole,
     handleVerifyCustomerLicense,
+    handleResetBookingsAndCalendar,
+    handleResetAllRecords,
   } = controller;
 
   const isBootingProtectedRoute =
@@ -196,7 +192,6 @@ export default function App() {
           onNavigate={navigate}
           onLogout={handleLogout}
           onLogin={handleLogin}
-          onSendPasswordReset={handleSendPasswordReset}
         />
       );
     }
@@ -205,7 +200,8 @@ export default function App() {
       return (
         <SignupPage
           user={currentUser}
-          users={db.users}
+          hasAdmin={hasAdmin}
+          requiresInviteForAdminSignup={requiresInviteForAdminSignup}
           onNavigate={navigate}
           onLogout={handleLogout}
           onSignup={handleSignup}
@@ -228,13 +224,6 @@ export default function App() {
           deepLinkTick={navTick}
           liveNotice={liveNotice}
           onDismissNotice={() => setLiveNotice(null)}
-          isCloudConnected={Boolean(fbUser && isFirebaseAdmin)}
-          needsOwnerEmailVerification={needsOwnerEmailVerification}
-          isFirebaseSignedIn={Boolean(fbUser)}
-          authSyncTip={authSyncTip}
-          onDismissAuthSyncTip={() => setAuthSyncTip(null)}
-          onSendVerificationEmail={handleSendVerificationEmail}
-          onRefreshVerification={handleRefreshCloudVerification}
           onNavigate={navigate}
           onLogout={handleLogout}
           onSaveVehicle={handleSaveVehicle}
@@ -247,6 +236,11 @@ export default function App() {
           onUpdateProfile={handleUpdateProfile}
           onChangePassword={handleChangePassword}
           onUpdateUserRole={handleUpdateUserRole}
+          availabilityCount={availabilitySlots.length}
+          feedbacksCount={db.feedbacks.length}
+          notificationsCount={visibleNotifications.length}
+          onResetBookingsAndCalendar={handleResetBookingsAndCalendar}
+          onResetAllRecords={handleResetAllRecords}
         />
       );
     }
@@ -278,43 +272,16 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <NotificationContext.Provider value={notificationContextValue}>
-        {storageWarning && (
+        {actionError && (
           <div
             role="alert"
             className="no-print fixed bottom-4 left-4 z-[90] flex max-w-md items-center gap-3 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] shadow-lg"
           >
-            <span className="flex-1">{storageWarning}</span>
+            <span className="flex-1">{actionError}</span>
             <button
               type="button"
-              onClick={() => setStorageWarning(null)}
+              onClick={() => setActionError(null)}
               className="font-semibold underline cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-        {!pathname.startsWith('/admin') && authSyncTip && (
-          <div
-            role="status"
-            className="no-print fixed bottom-4 left-4 z-[89] flex max-w-md items-start gap-3 rounded-xl border border-[#D8CEF9] bg-white px-4 py-3 text-xs text-[#1C1F26] shadow-lg"
-          >
-            <span className="flex-1 leading-relaxed">
-              {authSyncTip.message}{' '}
-              {authSyncTip.showProvidersLink && (
-                <a
-                  href={FIREBASE_AUTH_PROVIDERS_URL}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="font-semibold text-[#6B47E9] underline"
-                >
-                  Enable Email/Password in Firebase
-                </a>
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={() => setAuthSyncTip(null)}
-              className="font-semibold text-[#5B606B] hover:text-[#1C1F26] cursor-pointer"
             >
               Dismiss
             </button>
@@ -325,7 +292,7 @@ export default function App() {
             notification={popupNotification}
             onDismiss={() => setPopupNotification(null)}
             onOpen={(notif) => {
-              handleMarkNotificationRead(notif.id);
+              void handleMarkNotificationRead(notif.id);
               setPopupNotification(null);
               navigate(notif.link);
             }}

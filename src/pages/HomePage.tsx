@@ -38,7 +38,7 @@ const MAX_PRICE_CEILING = 5000;
 const RENTER_STEPS = [
   {
     num: '01',
-    title: 'Browse & filter fleet',
+    title: 'Browse & filter cars',
     desc: 'Compare verified cars by seating, transmission, fuel type, hub, and transparent ₱ daily rate.',
   },
   {
@@ -77,7 +77,7 @@ const OWNER_STEPS = [
   {
     num: '04',
     title: 'Track completed trips',
-    desc: 'Mark rentals complete and monitor fleet earnings from your owner portal.',
+    desc: 'Mark rentals complete and monitor rental earnings from your owner portal.',
   },
 ];
 
@@ -90,7 +90,7 @@ const WHY_CARDS = [
   {
     icon: CalendarCheck,
     title: 'Zero Double-Bookings',
-    desc: 'Real-time 35-day availability calendars block overlapping dates and maintenance automatically.',
+    desc: 'Live 1-year availability calendars block overlapping dates and owner maintenance automatically.',
   },
   {
     icon: UserCheck,
@@ -287,7 +287,7 @@ export function HomePage({
 
           <div className="mt-12 max-w-3xl pb-10">
             <p className="text-xs font-semibold tracking-wide text-[#B7B4D4]">
-              Metro Manila peer-to-peer and fleet rentals
+              Metro Manila peer-to-peer car rentals
             </p>
             <h1 className="font-display mt-3 text-[clamp(2.25rem,4.5vw,3.75rem)] font-extrabold leading-[1.08] tracking-tight [text-wrap:balance]">
               <span className="block text-white">Skip the back-and-forth.</span>
@@ -424,7 +424,7 @@ export function HomePage({
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">
-              Live Metro Manila fleet
+              Available Metro Manila cars
             </p>
             <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-[#1C1F26] sm:text-3xl">
               Explore available vehicles
@@ -662,16 +662,40 @@ export function HomePage({
                   No vehicles listed yet
                 </p>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5B606B]">
-                  Start building your fleet by adding your own vehicles, daily PHP rates, and pickup hubs in the Owner Portal.
+                  {user?.role === 'admin'
+                    ? 'Start listing your vehicles by adding car details, daily PHP rates, and pickup hubs in the Owner Portal.'
+                    : !user
+                    ? 'Sign up or log in to register a car owner or customer account, list vehicles, and book trips across Metro Manila.'
+                    : 'No vehicles are available right now. Check back soon as car owners add new listings.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => onNavigate(user?.role === 'admin' ? '/admin' : '/login')}
-                  className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                >
-                  <span>{user?.role === 'admin' ? 'Add vehicles in Owner Portal' : 'Log in as Owner to add vehicles'}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                {user?.role === 'admin' ? (
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('/admin')}
+                    className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                  >
+                    <span>Add vehicles in Owner Portal</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                ) : !user ? (
+                  <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/signup')}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                    >
+                      <span>Sign up</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/login')}
+                      className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                    >
+                      Log in
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ) : paginatedVehicles.length === 0 ? (
               <div className="rounded-2xl border border-[#E2E5EC] bg-white p-10 text-center">
@@ -754,7 +778,7 @@ export function HomePage({
             {/* Pagination */}
             {totalPages > 1 && (
               <nav
-                aria-label="Fleet pages"
+                aria-label="Vehicle catalog pages"
                 className="mt-8 flex items-center justify-center gap-2"
               >
                 <button
@@ -870,7 +894,7 @@ export function HomePage({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate(user?.role === 'admin' ? '/admin' : '/login')}
+                onClick={() => onNavigate(user?.role === 'admin' ? '/admin' : '/signup')}
                 className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>List your vehicle</span>

@@ -1,6 +1,6 @@
 {
   "name": "VeloRent",
-  "description": "Centralized peer-to-peer and fleet vehicle rental platform for Metro Manila with real-time date availability, optional driver booking, payment proof tracking, and owner management.",
+  "description": "Centralized peer-to-peer vehicle rental platform for Metro Manila with real-time date availability, optional driver booking, payment proof tracking, and car owner management.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

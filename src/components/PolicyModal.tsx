@@ -9,6 +9,7 @@ interface PolicyModalProps {
   onTabChange: (tab: PolicyTab) => void;
   onClose: () => void;
   onAccept?: () => void;
+  showPaymentTerms?: boolean;
 }
 
 export function PolicyModal({
@@ -17,6 +18,7 @@ export function PolicyModal({
   onTabChange,
   onClose,
   onAccept,
+  showPaymentTerms = false,
 }: PolicyModalProps) {
   useEffect(() => {
     if (!open) return;
@@ -28,6 +30,9 @@ export function PolicyModal({
   }, [open, onClose]);
 
   if (!open) return null;
+
+  const currentTab: PolicyTab =
+    !showPaymentTerms && activeTab === 'payment' ? 'rental' : activeTab;
 
   return (
     <div
@@ -46,7 +51,9 @@ export function PolicyModal({
           <div>
             <p className="text-xs font-semibold text-[#6B47E9]">VeloRent Metro Manila</p>
             <h2 id="policy-modal-title" className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
-              Policies, Payment Terms &amp; Privacy
+              {showPaymentTerms
+                ? 'Policies, Payment Terms & Privacy'
+                : 'Rental Policies & Data Privacy'}
             </h2>
           </div>
           <button
@@ -65,7 +72,7 @@ export function PolicyModal({
             type="button"
             onClick={() => onTabChange('rental')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'rental'
+              currentTab === 'rental'
                 ? 'bg-[#6B47E9] text-white'
                 : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
             }`}
@@ -73,23 +80,25 @@ export function PolicyModal({
             <FileText className="h-3.5 w-3.5" />
             <span>Rental Policies</span>
           </button>
-          <button
-            type="button"
-            onClick={() => onTabChange('payment')}
-            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'payment'
-                ? 'bg-[#6B47E9] text-white'
-                : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
-            }`}
-          >
-            <CreditCard className="h-3.5 w-3.5" />
-            <span>Payment &amp; Refund Terms</span>
-          </button>
+          {showPaymentTerms && (
+            <button
+              type="button"
+              onClick={() => onTabChange('payment')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                currentTab === 'payment'
+                  ? 'bg-[#6B47E9] text-white'
+                  : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
+              }`}
+            >
+              <CreditCard className="h-3.5 w-3.5" />
+              <span>Payment &amp; Refund Terms</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onTabChange('privacy')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-              activeTab === 'privacy'
+              currentTab === 'privacy'
                 ? 'bg-[#6B47E9] text-white'
                 : 'border border-[#D5D8DE] bg-white text-[#4A4F5A] hover:bg-[#F5F2FF]'
             }`}
@@ -101,10 +110,10 @@ export function PolicyModal({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-[#4A4F5A] space-y-4">
-          {activeTab === 'rental' && (
+          {currentTab === 'rental' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Effective for all peer-to-peer and fleet reservations managed through VeloRent across Metro Manila.
+                Effective for all peer-to-peer and car owner reservations managed through VeloRent across Metro Manila.
               </p>
 
               <section className="space-y-1">
@@ -112,16 +121,16 @@ export function PolicyModal({
                   1. Eligibility &amp; LTO License Verification
                 </h3>
                 <p>
-                  Renters must register with truthful personal details and a valid, unexpired LTO driver&apos;s license for self-drive bookings. Vehicle owners and administrators reserve the right to verify license authenticity before releasing keys.
+                  Renters must register with truthful personal details and a valid, unexpired LTO driver&apos;s license for self-drive bookings. Car owners and administrators reserve the right to verify license authenticity before releasing keys.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Reservations &amp; Payment Confirmation
+                  2. Reservations &amp; Confirmation
                 </h3>
                 <p>
-                  Submitted bookings are held pending manual review of payment proof (E-wallet, bank transfer, or card reference). Reservations with invalid or unpaid proofs may be declined so dates remain open for other renters.
+                  Submitted bookings are held pending car owner review and payment verification at checkout. Unverified or declined requests are released so dates remain open for other renters.
                 </p>
               </section>
 
@@ -145,7 +154,7 @@ export function PolicyModal({
             </>
           )}
 
-          {activeTab === 'payment' && (
+          {showPaymentTerms && currentTab === 'payment' && (
             <>
               <p className="text-xs text-[#5B606B]">
                 Clear payment verification, settlement, and automatic refund guidelines for VeloRent renters.
@@ -165,7 +174,7 @@ export function PolicyModal({
                   2. Proof Submission &amp; Owner Verification
                 </h3>
                 <p>
-                  Upload a clear screenshot or receipt showing the reference number and date. The fleet owner reviews submitted proofs before releasing the vehicle for pickup.
+                  Upload a clear screenshot or receipt showing the reference number and date. The car owner reviews submitted proofs before releasing the vehicle for pickup.
                 </p>
               </section>
 
@@ -174,7 +183,7 @@ export function PolicyModal({
                   3. Rejected Bookings &amp; Automatic Refunds
                 </h3>
                 <p>
-                  If a paid reservation or payment proof is rejected by the owner, VeloRent automatically generates a full refund record with a unique refund reference number (<span className="font-mono-num">RFND-...</span>) and visible rejection reason in My bookings and your printable receipt.
+                  If a paid reservation or payment proof is rejected by the car owner, VeloRent automatically generates a full refund record with a unique refund reference number (<span className="font-mono-num">RFND-...</span>) and visible rejection reason in My bookings and your printable receipt.
                 </p>
               </section>
 
@@ -189,7 +198,7 @@ export function PolicyModal({
             </>
           )}
 
-          {activeTab === 'privacy' && (
+          {currentTab === 'privacy' && (
             <>
               <p className="text-xs text-[#5B606B]">
                 In compliance with the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong> and its Implementing Rules and Regulations.
@@ -200,7 +209,7 @@ export function PolicyModal({
                   1. Personal Information Collected
                 </h3>
                 <p>
-                  When you create a VeloRent account or submit a reservation, we collect your full name, email address, contact number, LTO driver&apos;s license number, expiration date, uploaded license copy, and payment reference records.
+                  When you create a VeloRent account or submit a reservation, we collect your full name, email address, contact number, LTO driver&apos;s license number, expiration date, uploaded license copy, and reservation details.
                 </p>
               </section>
 
@@ -218,7 +227,7 @@ export function PolicyModal({
                   3. Data Sharing &amp; Storage Security
                 </h3>
                 <p>
-                  Information is accessible only to authorized VeloRent fleet administrators and the vehicle owner handling your reservation. We do not sell, rent, or disclose your personal records or license images to third-party advertisers.
+                  Information is accessible only to authorized VeloRent administrators and the car owner handling your reservation. We do not sell, rent, or disclose your personal records or license images to third-party advertisers.
                 </p>
               </section>
 

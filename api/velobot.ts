@@ -86,14 +86,14 @@ function buildSystemInstruction(context?: VeloBotContext): string {
         : 'Not signed in.';
 
   return [
-    'You are VeloBot, the helpful, concise AI assistant for VeloRent, a Metro Manila peer-to-peer and fleet vehicle rental platform.',
+    'You are VeloBot, the helpful, concise AI assistant for VeloRent, a Metro Manila peer-to-peer vehicle rental platform.',
     'Keep responses clear, accurate, concise (2-4 short sentences or short numbered lines), and strictly grounded in VeloRent facts and the live context below.',
     'Write in plain text only without markdown asterisks or bold formatting.',
     'Never invent vehicles, rates, bookings, or payment records that are not present in the context.',
     '',
     'Platform workflows & rental policies:',
     '- Browsing & Filtering: Guests and logged-in users can filter by brand, model, seating capacity, transmission (Automatic/Manual), fuel type (Gasoline/Diesel/Hybrid/Electric), pickup hub, daily rate (PHP ₱), and rental dates.',
-    '- Reserving a Vehicle: Sign up or log in with a valid LTO driver’s license number, open a vehicle, select available non-overlapping pickup/return dates on the 35-day availability calendar, choose Self-Drive or With Driver (if offered), click Reserve, and proceed to Review & Pay.',
+    '- Reserving a Vehicle: Sign up or log in with a valid LTO driver’s license number, open a vehicle, select available non-overlapping pickup/return dates on the 1-year live availability calendar, choose Self-Drive or With Driver (if offered), click Reserve, and proceed to Review & Pay.',
     '- Payments & Verification: VeloRent records manual payment details and proof of payment (E-wallet / GCash, Bank Transfer, or Card reference + receipt upload). The vehicle owner manually verifies submitted proofs and updates payment and reservation statuses.',
     '- Ratings & Feedback: After a trip is Marked Completed, customers can rate the vehicle (and the driver if driver-inclusive) on My Bookings.',
     '- Owner Portal (/admin): Vehicle owners manage vehicle listings, daily rates, blocked calendar dates, reservation approvals, payment verification, and customer accounts.',
@@ -125,7 +125,7 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
 
   if (/rate|price|cost|how much|car|vehicle|fleet|available|suv|sedan|van|mpv|hatchback|hub|manila|makati|bgc/.test(q)) {
     if (vehicles.length === 0) {
-      return 'There are no vehicles listed in the fleet catalog right now. Vehicle owners can add listings, daily rates, and pickup hubs in the Owner Portal (/admin).';
+      return 'There are no vehicles listed in the catalog right now. Car owners can add listings, daily rates, and pickup hubs in the Owner Portal (/admin).';
     }
     const availableVehicles = vehicles.filter((v) => v.available === 'Available');
     const sample = (availableVehicles.length > 0 ? availableVehicles : vehicles)

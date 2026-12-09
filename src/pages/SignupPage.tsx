@@ -10,7 +10,8 @@ import { compressImageFile } from '../utils/compressImage';
 
 interface SignupPageProps {
   user: User | null;
-  users: User[];
+  hasAdmin: boolean;
+  requiresInviteForAdminSignup: boolean;
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSignup: (payload: {
@@ -24,17 +25,20 @@ interface SignupPageProps {
     licenseDataUrl?: string;
     password: string;
     role?: 'customer' | 'admin';
+    inviteCode?: string;
   }) => Promise<User>;
 }
 
 export function SignupPage({
   user,
-  users,
+  hasAdmin,
+  requiresInviteForAdminSignup,
   onNavigate,
   onLogout,
   onSignup,
 }: SignupPageProps) {
   const [accountRole, setAccountRole] = useState<'customer' | 'admin'>('customer');
+  const [inviteCode, setInviteCode] = useState('');
   const [first, setFirst] = useState('');
   const [last, setLast] = useState('');
   const [email, setEmail] = useState('');
@@ -63,31 +67,6 @@ export function SignupPage({
     setLicenseDataUrl(compressed);
   };
 
-  const fillDemoSignup = (targetRole: 'customer' | 'admin') => {
-    const suffix = String(Date.now()).slice(-4);
-    const licNum = String(Math.floor(100000 + Math.random() * 899999));
-    setAccountRole(targetRole);
-    setErrors({});
-    if (targetRole === 'customer') {
-      setFirst('Gabriel');
-      setLast('Mendoza');
-      setEmail(`gabriel.mendoza.${suffix}@velorent.ph`);
-      setPhone('0917 842 1904');
-      setLicense(`N03-24-${licNum}`);
-      setLicenseExpiry('2029-11-20');
-    } else {
-      setFirst('Sofia');
-      setLast('Navarro');
-      setEmail(`sofia.navarro.${suffix}@velorent.ph`);
-      setPhone('0917 842 1905');
-      setLicense(`OWNER-ADMIN-${suffix}`);
-      setLicenseExpiry('');
-    }
-    setPw('VeloRent123!');
-    setPw2('VeloRent123!');
-    setAgree(true);
-  };
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const em = email.trim();
@@ -95,11 +74,7 @@ export function SignupPage({
     const nextErr: Record<string, string> = {
       first: first.trim() ? '' : 'First name is required.',
       last: last.trim() ? '' : 'Last name is required.',
-      email: /^\S+@\S+\.\S+$/.test(em)
-        ? users.some((u) => u.email.toLowerCase() === em.toLowerCase())
-          ? 'Email already registered.'
-          : ''
-        : 'Enter a valid email address.',
+      email: /^\S+@\S+\.\S+$/.test(em) ? '' : 'Enter a valid email address.',
       phone: /^[0-9+ -]{7,}$/.test(phone.trim()) ? '' : 'Enter a valid contact number.',
       license:
         accountRole === 'admin'
@@ -128,6 +103,7 @@ export function SignupPage({
         licenseDataUrl,
         password: pw,
         role: accountRole,
+        inviteCode: inviteCode.trim() || undefined,
       });
       onNavigate(created.role === 'admin' ? '/admin' : '/');
     } catch (err) {
@@ -145,12 +121,12 @@ export function SignupPage({
 
         <div className="mx-auto mt-10 max-w-lg rounded-2xl border border-[#E2E5EC] bg-white p-6 sm:p-8">
           <p className="text-xs font-semibold text-[#6B47E9]">
-            {accountRole === 'admin' ? 'Fleet owner registration' : 'Customer registration'}
+            {accountRole === 'admin' ? 'Car owner registration' : 'Customer registration'}
           </p>
           <h1 className="font-display mt-1 text-2xl font-extrabold">Create a VeloRent account</h1>
           <p className="mt-1 text-sm text-[#5B606B]">
             {accountRole === 'admin'
-              ? 'Register an owner/admin profile to list vehicles and manage reservations with your own name.'
+              ? 'Register a car owner/admin profile to list vehicles and manage reservations across all devices.'
               : "Sign up with your LTO driver's license details to reserve vehicles across Metro Manila."}
           </p>
 
@@ -175,40 +151,41 @@ export function SignupPage({
                   : 'text-[#4A4F5A] hover:text-[#1C1F26]'
               }`}
             >
-              Fleet Owner / Admin
+              Car Owner / Admin
             </button>
           </div>
 
-          <div className="mt-3 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-3 text-xs text-[#4A4F5A]">
-            <p className="font-semibold text-[#1C1F26]">Demo quick-fill for Sign Up</p>
-            <p className="mt-0.5 text-[11px] text-[#5B606B]">
-              Generates a valid unique test entry you can register immediately (password:{' '}
-              <span className="font-mono-num font-semibold text-[#1C1F26]">VeloRent123!</span>):
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => fillDemoSignup('customer')}
-                className="rounded-lg border border-[#D5D8DE] bg-white px-3 py-1.5 font-medium text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-              >
-                Fill valid Customer
-              </button>
-              <button
-                type="button"
-                onClick={() => fillDemoSignup('admin')}
-                className="rounded-lg border border-[#D5D8DE] bg-white px-3 py-1.5 font-medium text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-              >
-                Fill valid Owner / Admin
-              </button>
-            </div>
-          </div>
-
           {accountRole === 'admin' && (
-            <div className="mt-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-xs text-[#4A4F5A]">
-              <p className="font-semibold text-[#1C1F26]">Cross-device Vercel Owner Sync</p>
-              <p className="mt-0.5 text-[11px] text-[#5B606B]">
-                Register with <span className="font-semibold text-[#1C1F26]">jhonrouvickatienza@gmail.com</span> and verify your email link to activate primary Cloud Admin sync across all devices. Other owner accounts can then be promoted under Owner Portal &rarr; Customers.
-              </p>
+            <div className="mt-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-xs text-[#4A4F5A] space-y-2">
+              {!hasAdmin ? (
+                <>
+                  <p className="font-semibold text-[#1C1F26]">Primary Car Owner Setup</p>
+                  <p className="text-[11px] text-[#5B606B]">
+                    No car owner account exists yet. Creating this account grants immediate Owner Portal access and syncs all records across every device.
+                  </p>
+                </>
+              ) : requiresInviteForAdminSignup ? (
+                <>
+                  <p className="font-semibold text-[#1C1F26]">Owner Invite Code Required</p>
+                  <p className="text-[11px] text-[#5B606B]">
+                    A car owner already manages these listings. Enter your owner invite code below, or register as a Customer and ask the primary car owner to promote your account under Owner Portal &rarr; Customers.
+                  </p>
+                  <input
+                    type="password"
+                    placeholder="Enter owner invite code"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                  />
+                </>
+              ) : (
+                <>
+                  <p className="font-semibold text-[#1C1F26]">Existing Car Owner Detected</p>
+                  <p className="text-[11px] text-[#5B606B]">
+                    A primary car owner account is already registered. New co-owners should sign up as a Customer and be promoted under Owner Portal &rarr; Customers.
+                  </p>
+                </>
+              )}
             </div>
           )}
 
