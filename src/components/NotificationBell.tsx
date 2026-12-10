@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { AppNotification, NotificationKind } from '../types';
 import { useNotifications } from '../context/NotificationContext';
-import { formatPeso } from '../store/velorentStore';
+import { formatPeso } from '../utils/rentalHelpers';
 
 interface NotificationBellProps {
   onNavigate: (path: string) => void;

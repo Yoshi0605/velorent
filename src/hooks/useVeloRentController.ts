@@ -12,7 +12,7 @@ import type {
 import {
   clearLegacyClientStorage,
   createEmptyDB,
-} from '../store/velorentStore';
+} from '../utils/rentalHelpers';
 import {
   ApiRequestError,
   apiAdminUpdateCustomer,

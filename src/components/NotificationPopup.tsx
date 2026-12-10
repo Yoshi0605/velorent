@@ -10,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppNotification } from '../types';
-import { formatPeso } from '../store/velorentStore';
+import { formatPeso } from '../utils/rentalHelpers';
 
 interface NotificationPopupProps {
   notification: AppNotification | null;

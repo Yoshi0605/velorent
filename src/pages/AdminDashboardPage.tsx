@@ -40,7 +40,7 @@ import {
   formatPeso,
   getOneYearLaterISO,
   getTodayISO,
-} from '../store/velorentStore';
+} from '../utils/rentalHelpers';
 import { VehicleMedia } from '../components/VehicleMedia';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { NotificationBell } from '../components/NotificationBell';

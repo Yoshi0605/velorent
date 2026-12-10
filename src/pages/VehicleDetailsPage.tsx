@@ -10,7 +10,7 @@ import {
   getVehicleBlockedRanges,
   hasDateConflict,
   toISO,
-} from '../store/velorentStore';
+} from '../utils/rentalHelpers';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';

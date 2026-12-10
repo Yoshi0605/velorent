@@ -30,8 +30,7 @@ function loadImage(src: string): Promise<HTMLImageElement> {
 
 /**
  * Scales and compresses uploaded photos so multiple vehicle perspectives,
- * payment proofs, and license scans stay crisp while fitting cleanly under
- * Firestore per-document limits (< 220 KB per image) and large IndexedDB storage.
+ * payment proofs, and license scans stay crisp while keeping payloads compact (< 220 KB per image).
  */
 export async function compressImageFile(
   file: File,

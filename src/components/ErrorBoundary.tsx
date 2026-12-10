@@ -23,19 +23,7 @@ export class ErrorBoundary extends React.Component<
 
   render() {
     if (this.state.error) {
-      let friendly = this.state.error.message;
-      try {
-        const parsed = JSON.parse(this.state.error.message) as {
-          error?: string;
-          operationType?: string;
-          path?: string;
-        };
-        if (parsed && parsed.error) {
-          friendly = `Sync error (${parsed.operationType || 'read'} ${parsed.path || ''}): ${parsed.error}`;
-        }
-      } catch {
-        // Not JSON, show standard error message
-      }
+      const friendly = this.state.error.message;
 
       return (
         <div className="flex min-h-screen items-center justify-center bg-[#F3F4F6] px-4 text-[#1C1F26]">

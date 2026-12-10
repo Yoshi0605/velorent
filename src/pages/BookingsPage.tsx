@@ -15,7 +15,7 @@ import {
   User,
   Vehicle,
 } from '../types';
-import { countDays, formatPeso } from '../store/velorentStore';
+import { countDays, formatPeso } from '../utils/rentalHelpers';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';

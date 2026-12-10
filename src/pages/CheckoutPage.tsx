@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, FileText, ShieldCheck, UploadCloud } from 'lucide-react';
 import { isAdminRole, Payment, PaymentMethod, Reservation, User, Vehicle } from '../types';
-import { countDays, formatPeso } from '../store/velorentStore';
+import { countDays, formatPeso } from '../utils/rentalHelpers';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';
