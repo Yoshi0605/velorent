@@ -166,12 +166,6 @@ export function apiToggleVehicleAvailability(id: number): Promise<{ vehicle: Veh
   });
 }
 
-export function apiDeleteVehicle(id: number): Promise<{ ok: boolean }> {
-  return requestJson<{ ok: boolean }>(`/api/vehicles?id=${encodeURIComponent(id)}`, {
-    method: 'DELETE',
-  });
-}
-
 export function apiCreateReservation(payload: {
   vehicleId: number;
   start: string;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { User } from '../types';
+import { isAdminRole, User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
@@ -25,7 +25,7 @@ export function LoginPage({
   const [loginBusy, setLoginBusy] = useState(false);
 
   const routeAfterAuth = (logged: User) => {
-    if (logged.role === 'admin') {
+    if (isAdminRole(logged.role)) {
       onNavigate('/admin');
       return;
     }

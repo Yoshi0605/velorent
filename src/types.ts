@@ -1,4 +1,12 @@
-export type UserRole = 'customer' | 'admin';
+export type UserRole = 'customer' | 'admin' | 'super_admin';
+
+export function isAdminRole(role?: UserRole | null): boolean {
+  return role === 'admin' || role === 'super_admin';
+}
+
+export function isSuperAdminRole(role?: UserRole | null): boolean {
+  return role === 'super_admin';
+}
 
 export type TransmissionType = 'Automatic' | 'Manual';
 export type FuelType = 'Gasoline' | 'Diesel' | 'Electric' | 'Hybrid';

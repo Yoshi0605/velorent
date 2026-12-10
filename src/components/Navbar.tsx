@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Menu, X } from 'lucide-react';
-import { User } from '../types';
+import { isAdminRole, isSuperAdminRole, User } from '../types';
 import { NotificationBell } from './NotificationBell';
 
 interface NavbarProps {
@@ -115,7 +115,7 @@ export function Navbar({
             }}
             className={navLinkClass(isAdmin)}
           >
-            Owner portal
+            {isSuperAdminRole(user?.role) ? 'Super Admin' : 'Owner portal'}
           </a>
         </nav>
 
@@ -126,7 +126,7 @@ export function Navbar({
               <NotificationBell onNavigate={handleLink} />
               <button
                 type="button"
-                onClick={() => handleLink(user.role === 'admin' ? '/admin' : '/profile')}
+                onClick={() => handleLink(isAdminRole(user.role) ? '/admin' : '/profile')}
                 className="text-sm font-medium text-[#1C1F26] hover:text-[#6B47E9] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {user.first} {user.last}
@@ -219,7 +219,7 @@ export function Navbar({
               onClick={() => handleLink('/admin')}
               className="rounded-lg px-3 py-2.5 text-left text-sm font-medium text-[#1C1F26] hover:bg-[#F4F5F7]"
             >
-              Owner portal
+              {isSuperAdminRole(user?.role) ? 'Super Admin' : 'Owner portal'}
             </button>
             <div className="mt-2 flex items-center gap-2 border-t border-[#E5E7EB] pt-3">
               {user ? (

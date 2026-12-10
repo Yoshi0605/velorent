@@ -9,7 +9,7 @@ import {
   UserCheck,
   FileCheck2,
 } from 'lucide-react';
-import { Feedback, FuelType, Reservation, TransmissionType, User, Vehicle } from '../types';
+import { Feedback, FuelType, isAdminRole, Reservation, TransmissionType, User, Vehicle } from '../types';
 import {
   METRO_MANILA_HUBS,
   formatPeso,
@@ -662,13 +662,13 @@ export function HomePage({
                   No vehicles listed yet
                 </p>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5B606B]">
-                  {user?.role === 'admin'
+                  {isAdminRole(user?.role)
                     ? 'Start listing your vehicles by adding car details, daily PHP rates, and pickup hubs in the Owner Portal.'
                     : !user
                     ? 'Sign up or log in to register a car owner or customer account, list vehicles, and book trips across Metro Manila.'
                     : 'No vehicles are available right now. Check back soon as car owners add new listings.'}
                 </p>
-                {user?.role === 'admin' ? (
+                {isAdminRole(user?.role) ? (
                   <button
                     type="button"
                     onClick={() => onNavigate('/admin')}
@@ -894,7 +894,7 @@ export function HomePage({
               </div>
               <button
                 type="button"
-                onClick={() => onNavigate(user?.role === 'admin' ? '/admin' : '/signup')}
+                onClick={() => onNavigate(isAdminRole(user?.role) ? '/admin' : '/signup')}
                 className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>List your vehicle</span>

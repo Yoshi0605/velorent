@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { UploadCloud } from 'lucide-react';
-import { User } from '../types';
+import { isAdminRole, User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
@@ -105,7 +105,7 @@ export function SignupPage({
         role: accountRole,
         inviteCode: inviteCode.trim() || undefined,
       });
-      onNavigate(created.role === 'admin' ? '/admin' : '/');
+      onNavigate(isAdminRole(created.role) ? '/admin' : '/');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create account.';
       setErrors((prev) => ({ ...prev, email: msg }));
@@ -157,18 +157,11 @@ export function SignupPage({
 
           {accountRole === 'admin' && (
             <div className="mt-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-xs text-[#4A4F5A] space-y-2">
-              {!hasAdmin ? (
-                <>
-                  <p className="font-semibold text-[#1C1F26]">Primary Car Owner Setup</p>
-                  <p className="text-[11px] text-[#5B606B]">
-                    No car owner account exists yet. Creating this account grants immediate Owner Portal access and syncs all records across every device.
-                  </p>
-                </>
-              ) : requiresInviteForAdminSignup ? (
+              {requiresInviteForAdminSignup ? (
                 <>
                   <p className="font-semibold text-[#1C1F26]">Owner Invite Code Required</p>
                   <p className="text-[11px] text-[#5B606B]">
-                    A car owner already manages these listings. Enter your owner invite code below, or register as a Customer and ask the primary car owner to promote your account under Owner Portal &rarr; Customers.
+                    Enter your owner invite code below, or register as a Customer. Each owner manages their own vehicle listings, reservations, and payments.
                   </p>
                   <input
                     type="password"
@@ -180,9 +173,9 @@ export function SignupPage({
                 </>
               ) : (
                 <>
-                  <p className="font-semibold text-[#1C1F26]">Existing Car Owner Detected</p>
+                  <p className="font-semibold text-[#1C1F26]">Car Owner / Admin Account</p>
                   <p className="text-[11px] text-[#5B606B]">
-                    A primary car owner account is already registered. New co-owners should sign up as a Customer and be promoted under Owner Portal &rarr; Customers.
+                    Your vehicle listings will appear on the public Browse Vehicles catalog, while only your account receives and manages bookings, payments, and edits for the cars you add.
                   </p>
                 </>
               )}

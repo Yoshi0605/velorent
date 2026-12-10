@@ -18,7 +18,6 @@ import {
   apiAdminUpdateCustomer,
   apiChangePassword,
   apiCreateReservation,
-  apiDeleteVehicle,
   apiFetchBootstrap,
   apiLogin,
   apiLogout,
@@ -359,19 +358,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
     [reportError, syncBootstrap],
   );
 
-  const handleDeleteVehicle = useCallback(
-    async (vehicleId: number) => {
-      setActionError(null);
-      try {
-        await apiDeleteVehicle(vehicleId);
-        await syncBootstrap();
-      } catch (err) {
-        reportError(err, 'Unable to delete vehicle.');
-      }
-    },
-    [reportError, syncBootstrap],
-  );
-
   const handleToggleVehicleAvailability = useCallback(
     async (vehicleId: number) => {
       setActionError(null);
@@ -491,13 +477,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
     return result;
   }, [syncBootstrap]);
 
-  const handleResetAllRecords = useCallback(async () => {
-    setActionError(null);
-    const result = await apiResetRecords('all');
-    await syncBootstrap();
-    return result;
-  }, [syncBootstrap]);
-
   return {
     appReady,
     db: state,
@@ -525,7 +504,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
     handleUpdateProfile,
     handleChangePassword,
     handleSaveVehicle,
-    handleDeleteVehicle,
     handleToggleVehicleAvailability,
     handleUpdateReservationStatus,
     handleUpdatePaymentStatus,
@@ -533,6 +511,5 @@ export function useVeloRentController(onNavigateHome: () => void) {
     handleUpdateUserRole,
     handleVerifyCustomerLicense,
     handleResetBookingsAndCalendar,
-    handleResetAllRecords,
   };
 }

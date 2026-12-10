@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, FileText, ShieldCheck, UploadCloud } from 'lucide-react';
-import { Payment, PaymentMethod, Reservation, User, Vehicle } from '../types';
+import { isAdminRole, Payment, PaymentMethod, Reservation, User, Vehicle } from '../types';
 import { countDays, formatPeso } from '../store/velorentStore';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
@@ -103,7 +103,7 @@ export function CheckoutPage({
 
   const isAuthorizedReservation =
     Boolean(user && reservation) &&
-    (reservation!.userId === user!.id || user!.role === 'admin');
+    (reservation!.userId === user!.id || isAdminRole(user!.role));
 
   if (!user || !reservation || !vehicle || !isAuthorizedReservation) {
     return (

@@ -57,7 +57,6 @@ export default function App() {
     currentUser,
     hasAdmin,
     requiresInviteForAdminSignup,
-    availabilitySlots,
     calendarReservations,
     visibleNotifications,
     popupNotification,
@@ -78,7 +77,6 @@ export default function App() {
     handleUpdateProfile,
     handleChangePassword,
     handleSaveVehicle,
-    handleDeleteVehicle,
     handleToggleVehicleAvailability,
     handleUpdateReservationStatus,
     handleUpdatePaymentStatus,
@@ -86,7 +84,6 @@ export default function App() {
     handleUpdateUserRole,
     handleVerifyCustomerLicense,
     handleResetBookingsAndCalendar,
-    handleResetAllRecords,
   } = controller;
 
   const isBootingProtectedRoute =
@@ -227,7 +224,6 @@ export default function App() {
           onNavigate={navigate}
           onLogout={handleLogout}
           onSaveVehicle={handleSaveVehicle}
-          onDeleteVehicle={handleDeleteVehicle}
           onToggleVehicleAvailability={handleToggleVehicleAvailability}
           onUpdateReservationStatus={handleUpdateReservationStatus}
           onUpdatePaymentStatus={handleUpdatePaymentStatus}
@@ -236,11 +232,9 @@ export default function App() {
           onUpdateProfile={handleUpdateProfile}
           onChangePassword={handleChangePassword}
           onUpdateUserRole={handleUpdateUserRole}
-          availabilityCount={availabilitySlots.length}
           feedbacksCount={db.feedbacks.length}
           notificationsCount={visibleNotifications.length}
           onResetBookingsAndCalendar={handleResetBookingsAndCalendar}
-          onResetAllRecords={handleResetAllRecords}
         />
       );
     }

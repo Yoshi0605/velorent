@@ -8,7 +8,6 @@ import {
   UserCog,
   ArrowLeft,
   Plus,
-  Trash2,
   Edit3,
   LogOut,
   Search,
@@ -17,9 +16,14 @@ import {
   CheckCircle2,
   RotateCcw,
   X,
+  Crown,
+  ArrowRight,
+  AlertCircle,
 } from 'lucide-react';
 import {
   FuelType,
+  isAdminRole,
+  isSuperAdminRole,
   Payment,
   PaymentStatus,
   Reservation,
@@ -65,7 +69,6 @@ interface AdminDashboardPageProps {
   onNavigate: (path: string) => void;
   onLogout: () => void;
   onSaveVehicle: (vehicle: Omit<Vehicle, 'id'> & { id?: number }) => void;
-  onDeleteVehicle: (vehicleId: number) => void;
   onToggleVehicleAvailability: (vehicleId: number) => void;
   onUpdateReservationStatus: (
     resId: number,
@@ -99,19 +102,17 @@ interface AdminDashboardPageProps {
   }) => void;
   onChangePassword: (currentPw: string, newPw: string) => Promise<boolean>;
   onUpdateUserRole?: (userId: number, role: 'admin' | 'customer') => void;
-  availabilityCount?: number;
   feedbacksCount?: number;
   notificationsCount?: number;
   onResetBookingsAndCalendar?: () => Promise<{ deletedCount: number }>;
-  onResetAllRecords?: () => Promise<{ deletedCount: number }>;
 }
 
 export function AdminDashboardPage({
   user,
-  vehicles,
+  vehicles: allVehicles,
   users,
-  reservations,
-  payments,
+  reservations: allReservations,
+  payments: allPayments,
   initialTab,
   initialRecordId,
   deepLinkTick = 0,
@@ -120,7 +121,6 @@ export function AdminDashboardPage({
   onNavigate,
   onLogout,
   onSaveVehicle,
-  onDeleteVehicle,
   onToggleVehicleAvailability,
   onUpdateReservationStatus,
   onUpdatePaymentStatus,
@@ -129,14 +129,76 @@ export function AdminDashboardPage({
   onUpdateProfile,
   onChangePassword,
   onUpdateUserRole,
-  availabilityCount = 0,
   feedbacksCount = 0,
   notificationsCount = 0,
   onResetBookingsAndCalendar,
-  onResetAllRecords,
 }: AdminDashboardPageProps) {
-  const [tab, setTab] = useState<AdminTab>(initialTab || 'overview');
+  const isSuperAdmin = isSuperAdminRole(user?.role);
+  const [tab, setTab] = useState<AdminTab>(() =>
+    initialTab === 'customers' && !isSuperAdmin ? 'overview' : initialTab || 'overview',
+  );
   const [period, setPeriod] = useState<'month' | 'all'>('all');
+  const [ownerFilter, setOwnerFilter] = useState<string>('All');
+
+  const activeTab: AdminTab = !isSuperAdmin && tab === 'customers' ? 'overview' : tab;
+
+  const selectTab = (nextTab: AdminTab) => {
+    const resolvedTab: AdminTab = !isSuperAdmin && nextTab === 'customers' ? 'overview' : nextTab;
+    setTab(resolvedTab);
+    if (typeof window !== 'undefined' && window.location.pathname.startsWith('/admin')) {
+      const targetUrl = resolvedTab === 'overview' ? '/admin' : `/admin?tab=${resolvedTab}`;
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        window.history.replaceState({}, '', targetUrl);
+      }
+    }
+  };
+
+  const vehicles = useMemo(
+    () =>
+      !user
+        ? []
+        : isSuperAdmin
+        ? allVehicles
+        : allVehicles.filter((v) => v.ownerId === user.id),
+    [allVehicles, user, isSuperAdmin],
+  );
+  const ownedVehicleIds = useMemo(
+    () => new Set(vehicles.map((v) => v.id)),
+    [vehicles],
+  );
+  const reservations = useMemo(
+    () =>
+      isSuperAdmin
+        ? allReservations
+        : allReservations.filter((r) => ownedVehicleIds.has(r.vehicleId)),
+    [allReservations, ownedVehicleIds, isSuperAdmin],
+  );
+  const ownedReservationIds = useMemo(
+    () => new Set(reservations.map((r) => r.id)),
+    [reservations],
+  );
+  const payments = useMemo(
+    () =>
+      isSuperAdmin
+        ? allPayments
+        : allPayments.filter((p) => ownedReservationIds.has(p.resId)),
+    [allPayments, ownedReservationIds, isSuperAdmin],
+  );
+
+  const ownerAccounts = useMemo(
+    () =>
+      users
+        .filter((u) => isAdminRole(u.role))
+        .slice()
+        .sort((a, b) => `${a.first} ${a.last}`.localeCompare(`${b.first} ${b.last}`)),
+    [users],
+  );
+
+  const getOwnerLabel = (ownerId?: number) => {
+    if (!ownerId) return 'Platform Owner';
+    const owner = users.find((u) => u.id === ownerId);
+    return owner ? `${owner.first} ${owner.last}`.trim() : `Owner #${ownerId}`;
+  };
 
   // Vehicles filters + CRUD
   const [vehSearch, setVehSearch] = useState('');
@@ -167,11 +229,13 @@ export function AdminDashboardPage({
   const [rejectingPayId, setRejectingPayId] = useState<number | null>(null);
   const [payRejectReason, setPayRejectReason] = useState('Invalid or mismatched payment reference');
 
-  // Customers master-detail
+  // Entities governance (Super Admin: Car Owners & Customers)
   const [custSearch, setCustSearch] = useState('');
-  const [custFilter, setCustFilter] = useState<'All' | 'Active' | 'Banned'>('All');
+  const [custFilter, setCustFilter] = useState<
+    'All' | 'Owners' | 'Customers' | 'PendingLTO' | 'Active' | 'Banned'
+  >('All');
   const [selectedCustId, setSelectedCustId] = useState<number | null>(
-    users.find((u) => u.role === 'customer')?.id ?? null,
+    users.find((u) => u.role !== 'super_admin' && u.id !== user?.id)?.id ?? null,
   );
   const [banReason, setBanReason] = useState('Late return');
   const [banRemarks, setBanRemarks] = useState('');
@@ -190,7 +254,7 @@ export function AdminDashboardPage({
   const [admPwMsg, setAdmPwMsg] = useState('');
   const [admPwBusy, setAdmPwBusy] = useState(false);
 
-  // Admin "View" popup inspector for allowed customer credentials, reservations & payments
+  // Admin "View" popup inspector for entity credentials, reservations & payments
   const [detailModal, setDetailModal] = useState<
     | { kind: 'reservation'; id: number }
     | { kind: 'payment'; id: number }
@@ -198,13 +262,13 @@ export function AdminDashboardPage({
     | null
   >(null);
 
-  const [confirmResetKind, setConfirmResetKind] = useState<'all' | 'bookings' | null>(null);
+  const [confirmResetKind, setConfirmResetKind] = useState<'bookings' | null>(null);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetStatusMsg, setResetStatusMsg] = useState('');
 
   useEffect(() => {
     if (initialTab) {
-      setTab(initialTab);
+      setTab(initialTab === 'customers' && !isSuperAdmin ? 'overview' : initialTab);
     }
     if (initialRecordId) {
       if (initialTab === 'reservations') {
@@ -219,14 +283,14 @@ export function AdminDashboardPage({
         setPaySearch('');
         setSelectedPayId(initialRecordId);
         setDetailModal({ kind: 'payment', id: initialRecordId });
-      } else if (initialTab === 'customers') {
+      } else if (initialTab === 'customers' && isSuperAdmin) {
         setCustFilter('All');
         setCustSearch('');
         setSelectedCustId(initialRecordId);
         setDetailModal({ kind: 'customer', id: initialRecordId });
       }
     }
-  }, [initialTab, initialRecordId, deepLinkTick]);
+  }, [initialTab, initialRecordId, deepLinkTick, isSuperAdmin]);
 
   useEffect(() => {
     if (!initialRecordId || initialTab !== 'reservations') return;
@@ -331,7 +395,7 @@ export function AdminDashboardPage({
     }));
   }, [scopedReservations]);
 
-  if (!user || user.role !== 'admin') {
+  if (!user || !isAdminRole(user.role)) {
     return (
       <div className="min-h-screen bg-[#F3F4F6] px-4 py-16 text-[#1C1F26]">
         <div className="mx-auto max-w-md rounded-2xl border border-[#E2E5EC] bg-white p-8 text-center">
@@ -480,14 +544,73 @@ export function AdminDashboardPage({
     }
   };
 
-  const navItems: Array<{ id: AdminTab; label: string; icon: typeof BarChart3 }> = [
-    { id: 'overview', label: 'Dashboard', icon: BarChart3 },
-    { id: 'vehicles', label: 'Vehicles', icon: Car },
-    { id: 'reservations', label: 'Reservations', icon: CalendarClock },
-    { id: 'payments', label: 'Payments', icon: CreditCard },
-    { id: 'customers', label: 'Customers', icon: Users },
-    { id: 'account', label: 'My Account', icon: UserCog },
+  const pendingResCount = reservations.filter(
+    (r) => r.status === 'Pending' || r.status === 'Unconfirmed',
+  ).length;
+  const pendingPayCount = payments.filter((p) => p.status === 'Pending').length;
+  const managedEntities = users.filter(
+    (u) => u.id !== user.id && u.role !== 'super_admin',
+  );
+  const ownerEntitiesCount = managedEntities.filter((u) => u.role === 'admin').length;
+  const customerEntitiesCount = managedEntities.filter((u) => u.role === 'customer').length;
+  const bannedEntitiesCount = managedEntities.filter((u) => u.banned).length;
+  const pendingLtoCount = managedEntities.filter(
+    (u) => u.role === 'customer' && u.licenseStatus === 'Pending',
+  ).length;
+
+  const navSections: Array<{
+    heading: string;
+    items: Array<{
+      id: AdminTab;
+      label: string;
+      icon: typeof BarChart3;
+      badge?: number;
+      urgent?: boolean;
+    }>;
+  }> = [
+    {
+      heading: isSuperAdmin ? 'Platform Operations' : 'Operations',
+      items: [
+        { id: 'overview', label: 'Dashboard', icon: BarChart3 },
+        { id: 'vehicles', label: isSuperAdmin ? 'All Vehicles' : 'Vehicles', icon: Car, badge: vehicles.length },
+        {
+          id: 'reservations',
+          label: 'Reservations',
+          icon: CalendarClock,
+          badge: pendingResCount > 0 ? pendingResCount : reservations.length,
+          urgent: pendingResCount > 0,
+        },
+        {
+          id: 'payments',
+          label: 'Payments',
+          icon: CreditCard,
+          badge: pendingPayCount > 0 ? pendingPayCount : payments.length,
+          urgent: pendingPayCount > 0,
+        },
+      ],
+    },
+    ...(isSuperAdmin
+      ? [
+          {
+            heading: 'Super Admin Governance',
+            items: [
+              {
+                id: 'customers' as AdminTab,
+                label: 'Owners & Customers',
+                icon: Users,
+                badge: pendingLtoCount > 0 ? pendingLtoCount : managedEntities.length,
+                urgent: pendingLtoCount > 0,
+              },
+            ],
+          },
+        ]
+      : []),
+    {
+      heading: 'Settings',
+      items: [{ id: 'account', label: 'My Account', icon: UserCog }],
+    },
   ];
+  const allNavItems = navSections.flatMap((s) => s.items);
 
   const handleAdminProfileSave = (e: React.FormEvent) => {
     e.preventDefault();
@@ -532,33 +655,21 @@ export function AdminDashboardPage({
     }
   };
 
-  const executeResetRecords = async (kind: 'all' | 'bookings') => {
-    const fn = kind === 'all' ? onResetAllRecords : onResetBookingsAndCalendar;
-    if (!fn) return;
+  const executeResetRecords = async () => {
+    if (!onResetBookingsAndCalendar) return;
     setResetBusy(true);
     setResetStatusMsg('');
     try {
-      const result = await fn();
+      const result = await onResetBookingsAndCalendar();
       setConfirmResetKind(null);
       setDetailModal(null);
       setSelectedResId(null);
       setSelectedPayId(null);
-      if (kind === 'all') {
-        setSelectedCustId(null);
-      }
-      if (kind === 'all') {
-        setResetStatusMsg(
-          result.deletedCount > 0
-            ? `Removed ${result.deletedCount} records (vehicles, calendar slots, bookings, payments, reviews, notifications, and other accounts) across the centralized database.`
-            : 'All vehicle, calendar, booking, payment, review, and user records are already clean.',
-        );
-      } else {
-        setResetStatusMsg(
-          result.deletedCount > 0
-            ? `Cleared ${result.deletedCount} bookings, availability calendar items, payments, reviews, and notifications across all devices.`
-            : 'All bookings, availability calendar blocks, payments, reviews, and notifications are already clean.',
-        );
-      }
+      setResetStatusMsg(
+        result.deletedCount > 0
+          ? `Cleared ${result.deletedCount} bookings, availability calendar items, payments, reviews, and notifications for your listed vehicles.`
+          : 'All bookings, availability calendar blocks, payments, reviews, and notifications for your vehicles are already clean.',
+      );
     } catch (err) {
       setResetStatusMsg(
         err instanceof Error
@@ -591,24 +702,30 @@ export function AdminDashboardPage({
 
   const filteredVehicles = vehicles.filter((v) => {
     const q = vehSearch.trim().toLowerCase();
+    const ownerLabel = getOwnerLabel(v.ownerId).toLowerCase();
     const matchText =
-      !q || `${v.brand} ${v.model} ${v.plateNumber}`.toLowerCase().includes(q);
+      !q || `${v.brand} ${v.model} ${v.plateNumber} ${ownerLabel}`.toLowerCase().includes(q);
     const matchAvail = vehAvailFilter === 'All' || v.available === vehAvailFilter;
-    return matchText && matchAvail;
+    const matchOwner =
+      !isSuperAdmin || ownerFilter === 'All' || String(v.ownerId ?? '') === ownerFilter;
+    return matchText && matchAvail && matchOwner;
   });
 
   const filteredReservations = reservations
     .filter((r) => {
       const cust = users.find((u) => u.id === r.userId);
       const veh = vehicles.find((v) => v.id === r.vehicleId);
+      const ownerLabel = getOwnerLabel(veh?.ownerId).toLowerCase();
       const q = resSearch.trim().toLowerCase();
       const matchText =
         !q ||
-        `#${r.id} ${cust?.first || ''} ${cust?.last || ''} ${veh?.brand || ''} ${veh?.model || ''}`
+        `#${r.id} ${cust?.first || ''} ${cust?.last || ''} ${veh?.brand || ''} ${veh?.model || ''} ${ownerLabel}`
           .toLowerCase()
           .includes(q);
       const matchStatus = resFilter === 'All' || r.status === resFilter;
-      return matchText && matchStatus;
+      const matchOwner =
+        !isSuperAdmin || ownerFilter === 'All' || String(veh?.ownerId ?? '') === ownerFilter;
+      return matchText && matchStatus && matchOwner;
     })
     .slice()
     .sort((a, b) => b.id - a.id);
@@ -621,14 +738,19 @@ export function AdminDashboardPage({
   const filteredPayments = payments
     .filter((p) => {
       const cust = users.find((u) => u.id === p.userId);
+      const linkedRes = reservations.find((r) => r.id === p.resId);
+      const veh = linkedRes ? vehicles.find((v) => v.id === linkedRes.vehicleId) : undefined;
+      const ownerLabel = getOwnerLabel(veh?.ownerId).toLowerCase();
       const q = paySearch.trim().toLowerCase();
       const matchText =
         !q ||
-        `#${p.id} ${p.ref} ${cust?.first || ''} ${cust?.last || ''}`
+        `#${p.id} ${p.ref} ${cust?.first || ''} ${cust?.last || ''} ${ownerLabel}`
           .toLowerCase()
           .includes(q);
       const matchStatus = payFilter === 'All' || p.status === payFilter;
-      return matchText && matchStatus;
+      const matchOwner =
+        !isSuperAdmin || ownerFilter === 'All' || String(veh?.ownerId ?? '') === ownerFilter;
+      return matchText && matchStatus && matchOwner;
     })
     .slice()
     .sort((a, b) => b.id - a.id);
@@ -638,17 +760,29 @@ export function AdminDashboardPage({
     filteredPayments[0] ||
     null;
 
-  const filteredCustomers = users
-    .filter((u) => u.id !== user.id)
+  const filteredCustomers = managedEntities
     .filter((c) => {
       const q = custSearch.trim().toLowerCase();
       const matchText =
         !q ||
-        `${c.first} ${c.last} ${c.email} ${c.phone}`.toLowerCase().includes(q);
+        `${c.first} ${c.last} ${c.email} ${c.phone} ${c.license}`.toLowerCase().includes(q);
       const matchStatus =
         custFilter === 'All' ||
-        (custFilter === 'Active' ? !c.banned : c.banned);
+        (custFilter === 'Owners'
+          ? c.role === 'admin'
+          : custFilter === 'Customers'
+          ? c.role === 'customer'
+          : custFilter === 'PendingLTO'
+          ? c.role === 'customer' && c.licenseStatus === 'Pending'
+          : custFilter === 'Active'
+          ? !c.banned
+          : c.banned);
       return matchText && matchStatus;
+    })
+    .slice()
+    .sort((a, b) => {
+      if (a.role !== b.role) return a.role === 'admin' ? -1 : 1;
+      return b.id - a.id;
     });
 
   const activeCust =
@@ -664,10 +798,10 @@ export function AdminDashboardPage({
     .filter((p) => p.refundStatus === 'Refunded' || p.status === 'Refunded')
     .reduce((sum, p) => sum + (p.refundAmount ?? p.amount), 0);
 
-  const ownerFullName = `${user.first} ${user.last}`.trim() || 'Car Owner';
+  const ownerFullName = `${user.first} ${user.last}`.trim() || (isSuperAdmin ? 'Super Admin' : 'Car Owner');
 
   return (
-    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26] lg:grid lg:grid-cols-[256px_1fr]">
+    <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26] lg:grid lg:grid-cols-[272px_1fr]">
       {/* Sidebar */}
       <aside className="flex flex-col border-b border-[#E2E5EC] bg-white p-5 lg:min-h-screen lg:border-r lg:border-b-0">
         <div className="flex items-center justify-between">
@@ -678,41 +812,77 @@ export function AdminDashboardPage({
           >
             <span className="text-[#6B47E9]">Velo</span>Rent
           </button>
-          <span className="text-xs font-semibold text-[#6B47E9]">Owner Portal</span>
+          {isSuperAdmin ? (
+            <span className="inline-flex items-center gap-1 rounded-md bg-[#F3EEFF] px-2 py-0.5 text-[11px] font-bold text-[#6B47E9]">
+              <Crown className="h-3 w-3" />
+              Super Admin
+            </span>
+          ) : (
+            <span className="text-xs font-semibold text-[#6B47E9]">Owner Portal</span>
+          )}
         </div>
 
         <button
           type="button"
-          onClick={() => setTab('account')}
+          onClick={() => selectTab('account')}
           className="mt-4 w-full rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] px-3.5 py-2.5 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
         >
-          <p className="truncate text-xs font-bold text-[#1C1F26]">{ownerFullName}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-xs font-bold text-[#1C1F26]">{ownerFullName}</p>
+            <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-[#6B47E9]">
+              {isSuperAdmin ? 'Authority' : 'Owner'}
+            </span>
+          </div>
           <p className="truncate text-[11px] text-[#5B606B]">{user.email}</p>
           <p className="mt-0.5 text-[11px] font-semibold text-[#6B47E9]">
-            Edit owner profile &rarr;
+            {isSuperAdmin ? 'Manage authority profile →' : 'Edit owner profile →'}
           </p>
         </button>
 
-        <nav className="mt-5 flex flex-wrap gap-1.5 lg:flex-col" aria-label="Owner dashboard navigation">
-          {navItems.map((item) => {
-            const Icon = item.icon;
-            const active = tab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`inline-flex h-10 items-center gap-2.5 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-[#6B47E9] text-white'
-                    : 'text-[#4A4F5A] hover:bg-[#F4F5F7] hover:text-[#1C1F26]'
-                }`}
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
+        <nav className="mt-5 space-y-5" aria-label="Portal navigation">
+          {navSections.map((section) => (
+            <div key={section.heading}>
+              <p className="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider text-[#7B8190]">
+                {section.heading}
+              </p>
+              <div className="flex flex-wrap gap-1.5 lg:flex-col">
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => selectTab(item.id)}
+                      className={`inline-flex h-10 items-center justify-between gap-2 rounded-lg px-3.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer lg:w-full ${
+                        active
+                          ? 'bg-[#6B47E9] text-white'
+                          : 'text-[#4A4F5A] hover:bg-[#F4F5F7] hover:text-[#1C1F26]'
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2.5">
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </span>
+                      {typeof item.badge === 'number' && (
+                        <span
+                          className={`font-mono-num rounded-md px-1.5 py-0.5 text-[11px] font-bold ${
+                            active
+                              ? 'bg-white/20 text-white'
+                              : item.urgent
+                              ? 'bg-[#FEF3C7] text-[#B45309]'
+                              : 'bg-[#F3F4F6] text-[#5B606B]'
+                          }`}
+                        >
+                          {item.badge}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
         </nav>
 
         <div className="mt-6 flex flex-wrap gap-2 border-t border-[#ECEDF2] pt-5 lg:mt-auto lg:flex-col">
@@ -740,32 +910,47 @@ export function AdminDashboardPage({
         <header className="flex flex-wrap items-center justify-between gap-4 border-b border-[#DDE0E7] pb-5">
           <div>
             <p className="text-xs font-semibold text-[#6B47E9]">
-              {ownerFullName} / {navItems.find((i) => i.id === tab)?.label}
+              {isSuperAdmin ? 'Super Admin Authority' : ownerFullName} /{' '}
+              {allNavItems.find((i) => i.id === activeTab)?.label}
             </p>
             <h1 className="font-display mt-1 text-2xl font-extrabold tracking-tight">
-              {tab === 'overview' && 'Dashboard'}
-              {tab === 'vehicles' && 'Vehicle management'}
-              {tab === 'reservations' && 'Reservation management'}
-              {tab === 'payments' && 'Payment management'}
-              {tab === 'customers' && 'Customer & user accounts'}
-              {tab === 'account' && 'Owner credentials & sync'}
+              {activeTab === 'overview' && (isSuperAdmin ? 'Super Admin Dashboard' : 'Dashboard')}
+              {activeTab === 'vehicles' && (isSuperAdmin ? 'Platform Fleet Management' : 'Vehicle management')}
+              {activeTab === 'reservations' && (isSuperAdmin ? 'All Reservations' : 'Reservation management')}
+              {activeTab === 'payments' && (isSuperAdmin ? 'Platform Payments' : 'Payment management')}
+              {activeTab === 'customers' && 'Owners & Customers Governance'}
+              {activeTab === 'account' &&
+                (isSuperAdmin ? 'Super Admin Credentials & Sync' : 'Owner credentials & sync')}
             </h1>
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {tab === 'overview' && (
-              <select
-                aria-label="Dashboard period"
-                value={period}
-                onChange={(e) => setPeriod(e.target.value as 'month' | 'all')}
-                className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold"
-              >
-                <option value="all">Period: All time</option>
-                <option value="month">Period: This month ({currentMonthLabel})</option>
-              </select>
+            {activeTab === 'overview' && (
+              <>
+                <select
+                  aria-label="Dashboard period"
+                  value={period}
+                  onChange={(e) => setPeriod(e.target.value as 'month' | 'all')}
+                  className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold"
+                >
+                  <option value="all">Period: All time</option>
+                  <option value="month">Period: This month ({currentMonthLabel})</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    selectTab('vehicles');
+                    openNewVehicleForm();
+                  }}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap cursor-pointer"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add vehicle</span>
+                </button>
+              </>
             )}
 
-            {tab === 'vehicles' && !editingVehicle && (
+            {activeTab === 'vehicles' && !editingVehicle && (
               <button
                 type="button"
                 onClick={openNewVehicleForm}
@@ -776,7 +961,7 @@ export function AdminDashboardPage({
               </button>
             )}
 
-            {tab === 'payments' && (
+            {activeTab === 'payments' && (
               <div className="flex flex-wrap items-center gap-2">
                 <div className="rounded-xl border border-[#E2E5EC] bg-white px-4 py-2 text-xs">
                   Total received:{' '}
@@ -818,30 +1003,184 @@ export function AdminDashboardPage({
           </div>
         )}
 
-        {/* TAB 1: DASHBOARD OVERVIEW (Wireframe Page 9) */}
-        {tab === 'overview' && (
+        {/* TAB 1: DASHBOARD OVERVIEW */}
+        {activeTab === 'overview' && (
           <div className="mt-6 space-y-6">
+            {/* Quick Action Queue */}
+            {(pendingResCount > 0 || pendingPayCount > 0 || (isSuperAdmin && pendingLtoCount > 0)) && (
+              <section className="rounded-2xl border border-[#D8CEF9] bg-gradient-to-r from-[#FAF8FF] via-white to-[#FAF8FF] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-xs font-bold text-[#1C1F26]">
+                    <AlertCircle className="h-4 w-4 text-[#6B47E9]" />
+                    <span>Attention needed</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {pendingResCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResFilter('Pending');
+                          selectTab('reservations');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#F3D8A8] bg-[#FFFBEB] px-3 py-1.5 text-xs font-semibold text-[#B45309] hover:border-[#B45309] cursor-pointer"
+                      >
+                        <span>{pendingResCount} pending booking{pendingResCount === 1 ? '' : 's'}</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {pendingPayCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPayFilter('Pending');
+                          selectTab('payments');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#D8CEF9] bg-[#F6F3FF] px-3 py-1.5 text-xs font-semibold text-[#6B47E9] hover:border-[#6B47E9] cursor-pointer"
+                      >
+                        <span>{pendingPayCount} payment{pendingPayCount === 1 ? '' : 's'} to verify</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {isSuperAdmin && pendingLtoCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCustFilter('PendingLTO');
+                          selectTab('customers');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#B7DFC2] bg-[#ECFDF3] px-3 py-1.5 text-xs font-semibold text-[#1E6B34] hover:border-[#1E6B34] cursor-pointer"
+                      >
+                        <span>{pendingLtoCount} LTO license{pendingLtoCount === 1 ? '' : 's'} pending</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* Super Admin Platform Governance Summary */}
+            {isSuperAdmin && (
+              <div>
+                <div className="flex items-center justify-between">
+                  <h2 className="text-xs font-semibold text-[#6B47E9]">
+                    Platform governance (Sole Super Admin authority)
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustFilter('All');
+                      selectTab('customers');
+                    }}
+                    className="text-xs font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                  >
+                    Manage all entities →
+                  </button>
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-4 xl:grid-cols-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustFilter('Owners');
+                      selectTab('customers');
+                    }}
+                    className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                  >
+                    <p className="text-xs text-[#5B606B]">Car owners</p>
+                    <p className="font-display mt-1 text-2xl font-extrabold text-[#6B47E9] tabular-nums">
+                      {ownerEntitiesCount}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#7B8190]">Manage roles &amp; access</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustFilter('Customers');
+                      selectTab('customers');
+                    }}
+                    className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                  >
+                    <p className="text-xs text-[#5B606B]">Customers</p>
+                    <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
+                      {customerEntitiesCount}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#7B8190]">
+                      {pendingLtoCount} pending LTO · {bannedEntitiesCount} banned
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOwnerFilter('All');
+                      selectTab('vehicles');
+                    }}
+                    className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                  >
+                    <p className="text-xs text-[#5B606B]">Total platform fleet</p>
+                    <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
+                      {vehicles.length}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#7B8190]">Across all owner accounts</p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => selectTab('payments')}
+                    className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                  >
+                    <p className="text-xs text-[#5B606B]">Platform verified total</p>
+                    <p className="font-display mt-1 text-2xl font-extrabold text-[#1E6B34] tabular-nums">
+                      {formatPeso(totalVerifiedReceived)}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-[#7B8190]">All verified bookings</p>
+                  </button>
+                </div>
+              </div>
+            )}
+
             <div>
-              <h2 className="text-xs font-semibold text-[#5B606B]">Vehicles</h2>
+              <h2 className="text-xs font-semibold text-[#5B606B]">
+                {isSuperAdmin ? 'Fleet availability' : 'Vehicles'}
+              </h2>
               <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-3">
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVehAvailFilter('All');
+                    selectTab('vehicles');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Registered vehicles</p>
                   <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
                     {dashboardStats.registered}
                   </p>
-                </div>
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVehAvailFilter('Available');
+                    selectTab('vehicles');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Available</p>
                   <p className="font-display mt-1 text-2xl font-extrabold text-[#1E6B34] tabular-nums">
                     {dashboardStats.avail}
                   </p>
-                </div>
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVehAvailFilter('Unavailable');
+                    selectTab('vehicles');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Unavailable</p>
                   <p className="font-display mt-1 text-2xl font-extrabold text-[#B3261E] tabular-nums">
                     {dashboardStats.unavail}
                   </p>
-                </div>
+                </button>
               </div>
             </div>
 
@@ -850,30 +1189,55 @@ export function AdminDashboardPage({
                 Reservations and payments
               </h2>
               <div className="mt-2 grid grid-cols-2 gap-4 xl:grid-cols-4">
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResFilter('Pending');
+                    selectTab('reservations');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Pending</p>
                   <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
                     {dashboardStats.pending}
                   </p>
-                </div>
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResFilter('Unconfirmed');
+                    selectTab('reservations');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Unconfirmed</p>
                   <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
                     {dashboardStats.unconfirmed}
                   </p>
-                </div>
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setResFilter('Completed');
+                    selectTab('reservations');
+                  }}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Completed</p>
                   <p className="font-display mt-1 text-2xl font-extrabold tabular-nums">
                     {dashboardStats.completed}
                   </p>
-                </div>
-                <div className="rounded-xl border border-[#E2E5EC] bg-white p-4">
+                </button>
+                <button
+                  type="button"
+                  onClick={() => selectTab('payments')}
+                  className="rounded-xl border border-[#E2E5EC] bg-white p-4 text-left transition-colors hover:border-[#6B47E9] cursor-pointer"
+                >
                   <p className="text-xs text-[#5B606B]">Total payments received</p>
                   <p className="font-display mt-1 text-2xl font-extrabold text-[#6B47E9] tabular-nums">
                     {formatPeso(dashboardStats.verifiedPaid)}
                   </p>
-                </div>
+                </button>
               </div>
             </div>
 
@@ -936,7 +1300,7 @@ export function AdminDashboardPage({
                 </h2>
                 <button
                   type="button"
-                  onClick={() => setTab('reservations')}
+                  onClick={() => selectTab('reservations')}
                   className="text-xs font-semibold text-[#6B47E9] hover:underline cursor-pointer"
                 >
                   View all
@@ -949,6 +1313,7 @@ export function AdminDashboardPage({
                       <th className="px-3 py-2.5">ID</th>
                       <th className="px-3 py-2.5">Customer</th>
                       <th className="px-3 py-2.5">Vehicle</th>
+                      {isSuperAdmin && <th className="px-3 py-2.5">Owner</th>}
                       <th className="px-3 py-2.5">Dates</th>
                       <th className="px-3 py-2.5 text-right">Total</th>
                       <th className="px-3 py-2.5">Status</th>
@@ -958,7 +1323,10 @@ export function AdminDashboardPage({
                   <tbody className="divide-y divide-[#ECEDF2]">
                     {reservations.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="px-3 py-8 text-center text-xs text-[#5B606B]">
+                        <td
+                          colSpan={isSuperAdmin ? 8 : 7}
+                          className="px-3 py-8 text-center text-xs text-[#5B606B]"
+                        >
                           No reservation requests yet.
                         </td>
                       </tr>
@@ -979,6 +1347,11 @@ export function AdminDashboardPage({
                               <td className="px-3 py-2.5">
                                 {veh ? `${veh.brand} ${veh.model}` : 'Vehicle'}
                               </td>
+                              {isSuperAdmin && (
+                                <td className="px-3 py-2.5 text-xs text-[#5B606B]">
+                                  {getOwnerLabel(veh?.ownerId)}
+                                </td>
+                              )}
                               <td className="font-mono-num px-3 py-2.5 text-xs text-[#5B606B]">
                                 {r.start} → {r.end}
                               </td>
@@ -1013,7 +1386,7 @@ export function AdminDashboardPage({
         )}
 
         {/* TAB 2: VEHICLES (Wireframe Pages 10 & 11) */}
-        {tab === 'vehicles' && (
+        {activeTab === 'vehicles' && (
           <div className="mt-6 space-y-6">
             {editingVehicle ? (
               <form
@@ -1418,12 +1791,31 @@ export function AdminDashboardPage({
                     <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B606B]" />
                     <input
                       type="search"
-                      placeholder="Search brand, model or plate..."
+                      placeholder={
+                        isSuperAdmin
+                          ? 'Search brand, model, plate or owner...'
+                          : 'Search brand, model or plate...'
+                      }
                       value={vehSearch}
                       onChange={(e) => setVehSearch(e.target.value)}
                       className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] pr-3 pl-9 text-sm"
                     />
                   </div>
+                  {isSuperAdmin && (
+                    <select
+                      aria-label="Filter by car owner"
+                      value={ownerFilter}
+                      onChange={(e) => setOwnerFilter(e.target.value)}
+                      className="h-10 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm font-medium"
+                    >
+                      <option value="All">All owners</option>
+                      {ownerAccounts.map((o) => (
+                        <option key={o.id} value={String(o.id)}>
+                          {o.first} {o.last}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   <select
                     value={vehAvailFilter}
                     onChange={(e) =>
@@ -1437,59 +1829,7 @@ export function AdminDashboardPage({
                     <option value="Available">Available</option>
                     <option value="Unavailable">Unavailable</option>
                   </select>
-                  {onResetAllRecords &&
-                    (vehicles.length > 0 ||
-                      reservations.length > 0 ||
-                      payments.length > 0 ||
-                      availabilityCount > 0 ||
-                      feedbacksCount > 0 ||
-                      notificationsCount > 0 ||
-                      users.filter((u) => u.id !== user.id).length > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setConfirmResetKind((prev) => (prev === 'all' ? null : 'all'));
-                          setResetStatusMsg('');
-                        }}
-                        className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-[#F1C5C2] bg-white px-3.5 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        <span>Clear all records</span>
-                      </button>
-                    )}
                 </div>
-
-                {confirmResetKind === 'all' && (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F2C6C2] bg-[#FEF2F2] p-4 text-xs text-[#7F1D1D]">
-                    <span>
-                      Permanently remove all existing vehicles, availability calendar slots, reservations, payments, reviews, notifications, and other user records across all devices?
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        disabled={resetBusy}
-                        onClick={() => void executeResetRecords('all')}
-                        className="h-8 rounded-lg bg-[#B3261E] px-3 font-semibold text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
-                      >
-                        {resetBusy ? 'Clearing...' : 'Confirm fresh start'}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={resetBusy}
-                        onClick={() => setConfirmResetKind(null)}
-                        className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 font-semibold text-[#1C1F26] cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {resetStatusMsg && (
-                  <div className="rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-4 py-2.5 text-xs font-semibold text-[#4A2FC7]">
-                    {resetStatusMsg}
-                  </div>
-                )}
 
                 <div className="overflow-x-auto rounded-2xl border border-[#E2E5EC] bg-white">
                   <table className="w-full border-collapse text-left text-sm">
@@ -1497,6 +1837,7 @@ export function AdminDashboardPage({
                       <tr className="border-b border-[#E2E5EC] bg-[#F8F9FB] text-xs font-semibold text-[#5B606B]">
                         <th className="px-4 py-3">Image</th>
                         <th className="px-4 py-3">Vehicle</th>
+                        {isSuperAdmin && <th className="px-4 py-3">Owner</th>}
                         <th className="px-4 py-3">Specifications</th>
                         <th className="px-4 py-3 text-right">Rate / day</th>
                         <th className="px-4 py-3">Availability</th>
@@ -1506,7 +1847,7 @@ export function AdminDashboardPage({
                     <tbody className="divide-y divide-[#ECEDF2]">
                       {filteredVehicles.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="px-4 py-10 text-center">
+                          <td colSpan={isSuperAdmin ? 7 : 6} className="px-4 py-10 text-center">
                             <p className="text-sm font-semibold text-[#1C1F26]">
                               {vehicles.length === 0
                                 ? 'No vehicles listed yet'
@@ -1547,6 +1888,11 @@ export function AdminDashboardPage({
                                 {v.plateNumber}
                               </div>
                             </td>
+                            {isSuperAdmin && (
+                              <td className="px-4 py-3 text-xs font-medium text-[#4A4F5A]">
+                                {getOwnerLabel(v.ownerId)}
+                              </td>
+                            )}
                             <td className="px-4 py-3 text-xs text-[#5B606B]">
                               <div>
                                 {v.seats} seats · {v.trans} · {v.fuel}
@@ -1583,14 +1929,6 @@ export function AdminDashboardPage({
                                   <Edit3 className="h-3.5 w-3.5" />
                                   Edit
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteVehicle(v.id)}
-                                  className="inline-flex h-8 items-center gap-1 rounded-md border border-[#F1C5C2] px-2.5 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                  Delete
-                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1605,19 +1943,38 @@ export function AdminDashboardPage({
         )}
 
         {/* TAB 3: RESERVATIONS MASTER-DETAIL (Wireframe Page 12) */}
-        {tab === 'reservations' && (
+        {activeTab === 'reservations' && (
           <div className="mt-6 space-y-5">
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2E5EC] bg-white p-4">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B606B]" />
                 <input
                   type="search"
-                  placeholder="Search ID, customer or vehicle..."
+                  placeholder={
+                    isSuperAdmin
+                      ? 'Search ID, customer, vehicle or owner...'
+                      : 'Search ID, customer or vehicle...'
+                  }
                   value={resSearch}
                   onChange={(e) => setResSearch(e.target.value)}
                   className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] pr-3 pl-9 text-sm"
                 />
               </div>
+              {isSuperAdmin && (
+                <select
+                  aria-label="Filter reservations by owner"
+                  value={ownerFilter}
+                  onChange={(e) => setOwnerFilter(e.target.value)}
+                  className="h-10 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm font-medium"
+                >
+                  <option value="All">All owners</option>
+                  {ownerAccounts.map((o) => (
+                    <option key={o.id} value={String(o.id)}>
+                      {o.first} {o.last}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 value={resFilter}
                 onChange={(e) => setResFilter(e.target.value)}
@@ -1667,7 +2024,12 @@ export function AdminDashboardPage({
                               {cust ? `${cust.first} ${cust.last}` : 'Unknown'}
                             </td>
                             <td className="px-4 py-3">
-                              {veh ? `${veh.brand} ${veh.model}` : 'Vehicle'}
+                              <div>{veh ? `${veh.brand} ${veh.model}` : 'Vehicle'}</div>
+                              {isSuperAdmin && veh && (
+                                <div className="text-[11px] text-[#5B606B]">
+                                  Owner: {getOwnerLabel(veh.ownerId)}
+                                </div>
+                              )}
                             </td>
                             <td className={`px-4 py-3 text-xs font-semibold ${statusColor(r.status)}`}>
                               {r.status}
@@ -1741,6 +2103,7 @@ export function AdminDashboardPage({
                           <p className="pt-1 font-semibold text-[#1C1F26]">Vehicle</p>
                           <p className="text-[#5B606B]">
                             {veh ? `${veh.brand} ${veh.model} · ${veh.plateNumber}` : 'Vehicle'}
+                            {isSuperAdmin && veh ? ` · Owner: ${getOwnerLabel(veh.ownerId)}` : ''}
                           </p>
                           <p className="pt-1 font-semibold text-[#1C1F26]">Rental period</p>
                           <p className="font-mono-num text-[#5B606B]">
@@ -1757,7 +2120,7 @@ export function AdminDashboardPage({
                                 type="button"
                                 onClick={() => {
                                   setSelectedPayId(pay.id);
-                                  setTab('payments');
+                                  selectTab('payments');
                                 }}
                                 className="ml-1 font-semibold text-[#6B47E9] underline cursor-pointer"
                               >
@@ -1981,19 +2344,38 @@ export function AdminDashboardPage({
         )}
 
         {/* TAB 4: PAYMENTS MASTER-DETAIL (Wireframe Page 13) */}
-        {tab === 'payments' && (
+        {activeTab === 'payments' && (
           <div className="mt-6 space-y-5">
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2E5EC] bg-white p-4">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B606B]" />
                 <input
                   type="search"
-                  placeholder="Search transaction, reference or customer..."
+                  placeholder={
+                    isSuperAdmin
+                      ? 'Search transaction, reference, customer or owner...'
+                      : 'Search transaction, reference or customer...'
+                  }
                   value={paySearch}
                   onChange={(e) => setPaySearch(e.target.value)}
                   className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] pr-3 pl-9 text-sm"
                 />
               </div>
+              {isSuperAdmin && (
+                <select
+                  aria-label="Filter payments by owner"
+                  value={ownerFilter}
+                  onChange={(e) => setOwnerFilter(e.target.value)}
+                  className="h-10 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm font-medium"
+                >
+                  <option value="All">All owners</option>
+                  {ownerAccounts.map((o) => (
+                    <option key={o.id} value={String(o.id)}>
+                      {o.first} {o.last}
+                    </option>
+                  ))}
+                </select>
+              )}
               <select
                 value={payFilter}
                 onChange={(e) => setPayFilter(e.target.value)}
@@ -2029,6 +2411,10 @@ export function AdminDashboardPage({
                     ) : (
                       filteredPayments.map((p) => {
                         const cust = users.find((u) => u.id === p.userId);
+                        const linkedRes = reservations.find((r) => r.id === p.resId);
+                        const veh = linkedRes
+                          ? vehicles.find((v) => v.id === linkedRes.vehicleId)
+                          : undefined;
                         const selected = activePay?.id === p.id;
                         return (
                           <tr
@@ -2036,8 +2422,15 @@ export function AdminDashboardPage({
                             className={selected ? 'bg-[#F5F2FF]' : 'hover:bg-[#F9FAFB]'}
                           >
                             <td className="font-mono-num px-4 py-3 text-xs">#{p.id}</td>
-                            <td className="px-4 py-3 font-medium">
-                              {cust ? `${cust.first} ${cust.last}` : 'Unknown'}
+                            <td className="px-4 py-3">
+                              <div className="font-medium">
+                                {cust ? `${cust.first} ${cust.last}` : 'Unknown'}
+                              </div>
+                              {isSuperAdmin && veh && (
+                                <div className="text-[11px] text-[#5B606B]">
+                                  {veh.brand} {veh.model} · {getOwnerLabel(veh.ownerId)}
+                                </div>
+                              )}
                             </td>
                             <td className="font-mono-num px-4 py-3 text-right font-semibold">
                               {formatPeso(p.amount)}
@@ -2069,6 +2462,10 @@ export function AdminDashboardPage({
                 {activePay ? (
                   (() => {
                     const cust = users.find((u) => u.id === activePay.userId);
+                    const linkedRes = reservations.find((r) => r.id === activePay.resId);
+                    const veh = linkedRes
+                      ? vehicles.find((v) => v.id === linkedRes.vehicleId)
+                      : undefined;
                     return (
                       <div className="space-y-4">
                         <div>
@@ -2087,6 +2484,12 @@ export function AdminDashboardPage({
                               {cust ? `${cust.first} ${cust.last}` : 'Unknown'}
                             </dd>
                           </div>
+                          {isSuperAdmin && veh && (
+                            <div className="flex justify-between">
+                              <dt className="text-[#5B606B]">Vehicle owner</dt>
+                              <dd className="font-semibold">{getOwnerLabel(veh.ownerId)}</dd>
+                            </div>
+                          )}
                           <div className="flex justify-between">
                             <dt className="text-[#5B606B]">Reservation</dt>
                             <dd className="font-mono-num font-semibold">#{activePay.resId}</dd>
@@ -2266,15 +2669,27 @@ export function AdminDashboardPage({
           </div>
         )}
 
-        {/* TAB 5: CUSTOMERS MASTER-DETAIL (Wireframe Page 14) */}
-        {tab === 'customers' && (
+        {/* TAB 5: SUPER ADMIN GOVERNANCE — OWNERS & CUSTOMERS */}
+        {activeTab === 'customers' && isSuperAdmin && (
           <div className="mt-6 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#D8CEF9] bg-[#FAF8FF] px-4 py-3 text-xs text-[#4A4F5A]">
+              <div className="flex items-center gap-2">
+                <Crown className="h-4 w-4 shrink-0 text-[#6B47E9]" />
+                <span>
+                  <strong className="text-[#1C1F26]">Sole Super Admin Authority:</strong> Only your account can verify customer LTO licenses, ban or restore Car Owners and Customers, and promote or demote portal access.
+                </span>
+              </div>
+              <span className="font-mono-num font-semibold text-[#6B47E9]">
+                {ownerEntitiesCount} owners · {customerEntitiesCount} customers
+              </span>
+            </div>
+
             <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[#E2E5EC] bg-white p-4">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[#5B606B]" />
                 <input
                   type="search"
-                  placeholder="Search name, email or contact number..."
+                  placeholder="Search owner or customer by name, email, phone, or license..."
                   value={custSearch}
                   onChange={(e) => setCustSearch(e.target.value)}
                   className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] pr-3 pl-9 text-sm"
@@ -2283,13 +2698,24 @@ export function AdminDashboardPage({
               <select
                 value={custFilter}
                 onChange={(e) =>
-                  setCustFilter(e.target.value as 'All' | 'Active' | 'Banned')
+                  setCustFilter(
+                    e.target.value as
+                      | 'All'
+                      | 'Owners'
+                      | 'Customers'
+                      | 'PendingLTO'
+                      | 'Active'
+                      | 'Banned',
+                  )
                 }
                 className="h-10 rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm font-medium"
               >
-                <option value="All">All accounts</option>
+                <option value="All">All entities ({managedEntities.length})</option>
+                <option value="Owners">Car Owners ({ownerEntitiesCount})</option>
+                <option value="Customers">Customers ({customerEntitiesCount})</option>
+                <option value="PendingLTO">Pending LTO ({pendingLtoCount})</option>
                 <option value="Active">Active</option>
-                <option value="Banned">Banned</option>
+                <option value="Banned">Banned ({bannedEntitiesCount})</option>
               </select>
             </div>
 
@@ -2298,52 +2724,86 @@ export function AdminDashboardPage({
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-[#E2E5EC] bg-[#F8F9FB] text-xs font-semibold text-[#5B606B] whitespace-nowrap">
-                      <th className="px-4 py-3">User</th>
+                      <th className="px-4 py-3">Entity</th>
                       <th className="px-4 py-3">Email</th>
                       <th className="px-4 py-3">Role</th>
+                      <th className="px-4 py-3">Verification</th>
                       <th className="px-4 py-3">Status</th>
                       <th className="px-4 py-3 text-right">Details</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#ECEDF2]">
-                    {filteredCustomers.map((c) => {
-                      const selected = activeCust?.id === c.id;
-                      return (
-                        <tr
-                          key={c.id}
-                          className={selected ? 'bg-[#F5F2FF]' : 'hover:bg-[#F9FAFB]'}
-                        >
-                          <td className="px-4 py-3 font-medium whitespace-nowrap">
-                            {c.first} {c.last}
-                          </td>
-                          <td className="px-4 py-3 text-xs text-[#5B606B]">{c.email}</td>
-                          <td className="px-4 py-3 text-xs font-semibold text-[#5B606B] whitespace-nowrap">
-                            {c.role === 'admin' ? 'Owner / Admin' : 'Customer'}
-                          </td>
-                          <td
-                            className={`px-4 py-3 text-xs font-semibold whitespace-nowrap ${statusColor(
-                              c.banned ? 'Banned' : 'Active',
-                            )}`}
+                    {filteredCustomers.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="px-4 py-10 text-center text-xs text-[#5B606B]">
+                          No owner or customer accounts match your current filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredCustomers.map((c) => {
+                        const selected = activeCust?.id === c.id;
+                        const ownedCount = allVehicles.filter((v) => v.ownerId === c.id).length;
+                        return (
+                          <tr
+                            key={c.id}
+                            className={selected ? 'bg-[#F5F2FF]' : 'hover:bg-[#F9FAFB]'}
                           >
-                            {c.banned ? 'Banned' : 'Active'}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setSelectedCustId(c.id);
-                                setBanReason(c.banReason || 'Late return');
-                                setBanRemarks(c.banRemarks || '');
-                                setDetailModal({ kind: 'customer', id: c.id });
-                              }}
-                              className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                            <td className="px-4 py-3 whitespace-nowrap">
+                              <div className="font-medium">
+                                {c.first} {c.last}
+                              </div>
+                              {c.role === 'admin' && (
+                                <div className="text-[11px] text-[#5B606B]">
+                                  {ownedCount} {ownedCount === 1 ? 'vehicle' : 'vehicles'} listed
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 text-xs text-[#5B606B]">{c.email}</td>
+                            <td className="px-4 py-3 text-xs font-semibold whitespace-nowrap">
+                              <span
+                                className={
+                                  c.role === 'admin' ? 'text-[#6B47E9]' : 'text-[#5B606B]'
+                                }
+                              >
+                                {c.role === 'admin' ? 'Car Owner' : 'Customer'}
+                              </span>
+                            </td>
+                            <td
+                              className={`px-4 py-3 text-xs font-semibold whitespace-nowrap ${
+                                c.licenseStatus === 'Verified'
+                                  ? 'text-[#1E6B34]'
+                                  : c.licenseStatus === 'Pending'
+                                  ? 'text-[#B45309]'
+                                  : 'text-[#5B606B]'
+                              }`}
                             >
-                              View
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                              {c.licenseStatus || 'Not uploaded'}
+                            </td>
+                            <td
+                              className={`px-4 py-3 text-xs font-semibold whitespace-nowrap ${statusColor(
+                                c.banned ? 'Banned' : 'Active',
+                              )}`}
+                            >
+                              {c.banned ? 'Banned' : 'Active'}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCustId(c.id);
+                                  setBanReason(c.banReason || 'Late return');
+                                  setBanRemarks(c.banRemarks || '');
+                                  setDetailModal({ kind: 'customer', id: c.id });
+                                }}
+                                className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                              >
+                                Manage
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
                   </tbody>
                 </table>
               </div>
@@ -2357,20 +2817,33 @@ export function AdminDashboardPage({
                     const completedCount = custRes.filter(
                       (r) => r.status === 'Completed',
                     ).length;
+                    const ownedCars = allVehicles.filter((v) => v.ownerId === activeCust.id);
+                    const isOwnerEntity = activeCust.role === 'admin';
 
                     return (
                       <div className="space-y-4">
-                        <div>
-                          <h2 className="font-display text-lg font-bold">
-                            {activeCust.first} {activeCust.last}
-                          </h2>
-                          <p
-                            className={`text-xs font-semibold ${statusColor(
-                              activeCust.banned ? 'Banned' : 'Active',
-                            )}`}
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <h2 className="font-display text-lg font-bold">
+                              {activeCust.first} {activeCust.last}
+                            </h2>
+                            <p
+                              className={`text-xs font-semibold ${statusColor(
+                                activeCust.banned ? 'Banned' : 'Active',
+                              )}`}
+                            >
+                              Account: {activeCust.banned ? 'Banned' : 'Active'}
+                            </p>
+                          </div>
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              isOwnerEntity
+                                ? 'bg-[#F3EEFF] text-[#6B47E9]'
+                                : 'bg-[#F3F4F6] text-[#4A4F5A]'
+                            }`}
                           >
-                            Account: {activeCust.banned ? 'Banned' : 'Active'}
-                          </p>
+                            {isOwnerEntity ? 'Car Owner' : 'Customer'}
+                          </span>
                         </div>
 
                         <dl className="space-y-1.5 border-t border-[#ECEDF2] pt-4 text-xs">
@@ -2410,6 +2883,14 @@ export function AdminDashboardPage({
                               {activeCust.address || 'Metro Manila'}
                             </dd>
                           </div>
+                          {isOwnerEntity && (
+                            <div className="flex justify-between gap-2">
+                              <dt className="text-[#5B606B]">Listed fleet</dt>
+                              <dd className="font-medium tabular-nums">
+                                {ownedCars.length} {ownedCars.length === 1 ? 'vehicle' : 'vehicles'}
+                              </dd>
+                            </div>
+                          )}
                           <div className="flex justify-between gap-2">
                             <dt className="text-[#5B606B]">Rental record</dt>
                             <dd className="font-medium tabular-nums">
@@ -2493,7 +2974,9 @@ export function AdminDashboardPage({
                                 : 'bg-[#6B47E9] text-white hover:bg-[#5935D6]'
                             }`}
                           >
-                            {activeCust.banned ? 'Restore customer access' : 'Ban customer'}
+                            {activeCust.banned
+                              ? `Restore ${isOwnerEntity ? 'Car Owner' : 'Customer'} access`
+                              : `Ban ${isOwnerEntity ? 'Car Owner' : 'Customer'}`}
                           </button>
 
                           {onUpdateUserRole && (
@@ -2502,14 +2985,14 @@ export function AdminDashboardPage({
                               onClick={() =>
                                 onUpdateUserRole(
                                   activeCust.id,
-                                  activeCust.role === 'admin' ? 'customer' : 'admin',
+                                  isOwnerEntity ? 'customer' : 'admin',
                                 )
                               }
                               className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
                             >
-                              {activeCust.role === 'admin'
-                                ? 'Switch role to Customer'
-                                : 'Promote to Owner / Admin'}
+                              {isOwnerEntity
+                                ? 'Demote to Customer'
+                                : 'Promote to Car Owner'}
                             </button>
                           )}
                         </div>
@@ -2517,15 +3000,15 @@ export function AdminDashboardPage({
                     );
                   })()
                 ) : (
-                  <p className="text-sm text-[#5B606B]">No customer selected.</p>
+                  <p className="text-sm text-[#5B606B]">No entity selected.</p>
                 )}
               </aside>
             </div>
           </div>
         )}
 
-        {/* TAB 6: OWNER / ADMIN ACCOUNT CREDENTIALS & SYNC */}
-        {tab === 'account' && (
+        {/* TAB 6: OWNER / SUPER ADMIN ACCOUNT CREDENTIALS & SYNC */}
+        {activeTab === 'account' && (
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-2 lg:items-start">
             <form
               onSubmit={handleAdminProfileSave}
@@ -2533,10 +3016,12 @@ export function AdminDashboardPage({
             >
               <div>
                 <h2 className="font-display text-lg font-bold text-[#1C1F26]">
-                  Owner / Admin Credentials
+                  {isSuperAdmin ? 'Super Admin Credentials' : 'Owner / Admin Credentials'}
                 </h2>
                 <p className="mt-1 text-xs text-[#5B606B]">
-                  Updates your owner display name across the portal, customer bookings, and synced cloud records.
+                  {isSuperAdmin
+                    ? 'Updates your Super Admin authority profile across platform records.'
+                    : 'Updates your owner display name across the portal, customer bookings, and synced cloud records.'}
                 </p>
               </div>
 
@@ -2697,22 +3182,23 @@ export function AdminDashboardPage({
                 </p>
               </div>
 
-              {(onResetAllRecords || onResetBookingsAndCalendar) && (
+              {onResetBookingsAndCalendar && (
                 <div className="rounded-2xl border border-[#F2C6C2] bg-white p-6 space-y-3 text-xs">
                   <h3 className="font-display text-base font-bold text-[#1C1F26]">
-                    Start fresh &amp; clear existing records
+                    Clear bookings &amp; calendar blocks
                   </h3>
                   <p className="leading-relaxed text-[#5B606B]">
-                    Wipe old availability calendar slots, bookings, payments, reviews, notifications, or all vehicle listings so every device starts clean on the centralized database.
+                    Clear bookings, payment records, reviews, notifications, and blocked calendar dates for your listed vehicles while keeping all recorded vehicles preserved.
                   </p>
                   <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3 text-[11px] sm:grid-cols-3">
                     <span>
-                      Vehicles: <strong className="font-mono-num text-[#1C1F26]">{vehicles.length}</strong>
+                      Your vehicles: <strong className="font-mono-num text-[#1C1F26]">{vehicles.length}</strong>
                     </span>
                     <span>
                       Calendar blocks:{' '}
                       <strong className="font-mono-num text-[#1C1F26]">
-                        {availabilityCount + vehicles.reduce((s, v) => s + v.blocked.length, 0)}
+                        {reservations.filter((r) => ['Pending', 'Unconfirmed', 'Approved', 'Ongoing'].includes(r.status)).length +
+                          vehicles.reduce((s, v) => s + v.blocked.length, 0)}
                       </strong>
                     </span>
                     <span>
@@ -2735,22 +3221,16 @@ export function AdminDashboardPage({
                   {confirmResetKind ? (
                     <div className="space-y-2 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3">
                       <p className="font-semibold text-[#7F1D1D]">
-                        {confirmResetKind === 'all'
-                          ? 'Confirm complete reset? This removes all vehicles, availability calendar slots, bookings, payments, reviews, notifications, and other user profiles.'
-                          : 'Confirm calendar & bookings reset? This removes all availability calendar slots, bookings, payments, reviews, notifications, and unblocks all vehicle dates while keeping your listed cars.'}
+                        Confirm calendar &amp; bookings reset? This removes bookings, payments, reviews, notifications, and blocked dates for your listed vehicles while keeping all recorded cars.
                       </p>
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           disabled={resetBusy}
-                          onClick={() => void executeResetRecords(confirmResetKind)}
+                          onClick={() => void executeResetRecords()}
                           className="h-9 rounded-lg bg-[#B3261E] px-4 font-semibold text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
                         >
-                          {resetBusy
-                            ? 'Clearing records...'
-                            : confirmResetKind === 'all'
-                            ? 'Yes, clear everything now'
-                            : 'Yes, clear bookings & calendar'}
+                          {resetBusy ? 'Clearing records...' : 'Yes, clear bookings & calendar'}
                         </button>
                         <button
                           type="button"
@@ -2764,32 +3244,17 @@ export function AdminDashboardPage({
                     </div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
-                      {onResetBookingsAndCalendar && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmResetKind('bookings');
-                            setResetStatusMsg('');
-                          }}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-4 font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" />
-                          <span>Clear bookings, calendar &amp; payments</span>
-                        </button>
-                      )}
-                      {onResetAllRecords && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmResetKind('all');
-                            setResetStatusMsg('');
-                          }}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#F1C5C2] bg-white px-4 font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          <span>Clear all vehicles &amp; records</span>
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmResetKind('bookings');
+                          setResetStatusMsg('');
+                        }}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-4 font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        <span>Clear bookings, calendar &amp; payments</span>
+                      </button>
                     </div>
                   )}
                 </div>
@@ -2832,6 +3297,8 @@ export function AdminDashboardPage({
               }
               const custRes = reservations.filter((r) => r.userId === cust.id);
               const completedCount = custRes.filter((r) => r.status === 'Completed').length;
+              const isOwnerEntity = cust.role === 'admin';
+              const canGovernEntity = isSuperAdmin && cust.id !== user.id && cust.role !== 'super_admin';
 
               return (
                 <>
@@ -2839,7 +3306,11 @@ export function AdminDashboardPage({
                     <div>
                       <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B47E9]">
                         <ShieldCheck className="h-3.5 w-3.5" />
-                        <span>Customer Credentials &amp; LTO Verification</span>
+                        <span>
+                          {isOwnerEntity
+                            ? 'Car Owner Credentials & Governance'
+                            : 'Customer Credentials & LTO Verification'}
+                        </span>
                       </p>
                       <h2 className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
                         {cust.first} {cust.last}
@@ -2858,9 +3329,14 @@ export function AdminDashboardPage({
                   <div className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-xs">
                     <dl className="grid grid-cols-1 gap-3 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4 sm:grid-cols-2">
                       <div>
-                        <dt className="text-[#5B606B]">Account status</dt>
+                        <dt className="text-[#5B606B]">Account role &amp; status</dt>
                         <dd className={`mt-0.5 font-bold ${statusColor(cust.banned ? 'Banned' : 'Active')}`}>
-                          {cust.banned ? 'Banned' : 'Active'}
+                          {cust.role === 'super_admin'
+                            ? 'Super Admin'
+                            : isOwnerEntity
+                            ? 'Car Owner'
+                            : 'Customer'}{' '}
+                          · {cust.banned ? 'Banned' : 'Active'}
                           {cust.banned && cust.banReason ? ` · ${cust.banReason}` : ''}
                         </dd>
                       </div>
@@ -2943,20 +3419,22 @@ export function AdminDashboardPage({
                         <span className="text-[#5B606B] truncate">
                           File: {cust.licenseFileName || 'None'}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onVerifyCustomerLicense(
-                              cust.id,
-                              cust.licenseStatus === 'Verified' ? 'Pending' : 'Verified',
-                            )
-                          }
-                          className="h-9 rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
-                        >
-                          {cust.licenseStatus === 'Verified'
-                            ? 'Mark license pending'
-                            : 'Verify LTO license'}
-                        </button>
+                        {canGovernEntity && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onVerifyCustomerLicense(
+                                cust.id,
+                                cust.licenseStatus === 'Verified' ? 'Pending' : 'Verified',
+                              )
+                            }
+                            className="h-9 rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                          >
+                            {cust.licenseStatus === 'Verified'
+                              ? 'Mark license pending'
+                              : 'Verify LTO license'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -2965,7 +3443,7 @@ export function AdminDashboardPage({
                         Rental History ({custRes.length} total · {completedCount} completed)
                       </h3>
                       {custRes.length === 0 ? (
-                        <p className="mt-2 text-[#5B606B]">No reservations made by this customer yet.</p>
+                        <p className="mt-2 text-[#5B606B]">No reservations made by this account yet.</p>
                       ) : (
                         <ul className="mt-2.5 space-y-1.5">
                           {custRes.slice(0, 5).map((r) => {
@@ -2987,25 +3465,40 @@ export function AdminDashboardPage({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateCustomerBan(
-                          cust.id,
-                          !cust.banned,
-                          banReason,
-                          banRemarks,
-                        )
-                      }
-                      className={`h-9 rounded-lg px-4 text-xs font-semibold cursor-pointer ${
-                        cust.banned
-                          ? 'bg-[#1E6B34] text-white'
-                          : 'border border-[#F1C5C2] bg-white text-[#B3261E] hover:bg-[#FEF2F2]'
-                      }`}
-                    >
-                      {cust.banned ? 'Restore customer access' : 'Ban customer'}
-                    </button>
+                  <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
+                    {canGovernEntity && onUpdateUserRole && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateUserRole(cust.id, isOwnerEntity ? 'customer' : 'admin')
+                        }
+                        className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3.5 text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                      >
+                        {isOwnerEntity ? 'Demote to Customer' : 'Promote to Car Owner'}
+                      </button>
+                    )}
+                    {canGovernEntity && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateCustomerBan(
+                            cust.id,
+                            !cust.banned,
+                            banReason,
+                            banRemarks,
+                          )
+                        }
+                        className={`h-9 rounded-lg px-4 text-xs font-semibold cursor-pointer ${
+                          cust.banned
+                            ? 'bg-[#1E6B34] text-white'
+                            : 'border border-[#F1C5C2] bg-white text-[#B3261E] hover:bg-[#FEF2F2]'
+                        }`}
+                      >
+                        {cust.banned
+                          ? `Restore ${isOwnerEntity ? 'Car Owner' : 'Customer'}`
+                          : `Ban ${isOwnerEntity ? 'Car Owner' : 'Customer'}`}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setDetailModal(null)}

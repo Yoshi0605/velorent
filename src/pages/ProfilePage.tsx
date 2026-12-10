@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Info, ShieldCheck, UploadCloud } from 'lucide-react';
-import { User } from '../types';
+import { isAdminRole, isSuperAdminRole, User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
@@ -227,13 +227,13 @@ export function ProfilePage({
             </p>
 
             <div className="mt-6 flex w-full flex-col gap-2 border-t border-[#ECEDF2] pt-5 text-sm font-medium">
-              {user.role === 'admin' && (
+              {isAdminRole(user.role) && (
                 <button
                   type="button"
                   onClick={() => onNavigate('/admin')}
                   className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
                 >
-                  Open Owner portal
+                  {isSuperAdminRole(user.role) ? 'Open Super Admin portal' : 'Open Owner portal'}
                 </button>
               )}
               <button
