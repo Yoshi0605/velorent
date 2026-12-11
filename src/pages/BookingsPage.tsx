@@ -550,7 +550,7 @@ export function BookingsPage({
                       <textarea
                         rows={3}
                         required
-                        placeholder="How was the vehicle and handoff experience?"
+                        placeholder="How was the car and pickup experience?"
                         value={comment}
                         onChange={(e) => setComment(e.target.value)}
                         className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-3 text-sm"
@@ -1155,7 +1155,7 @@ export function BookingsPage({
                   <div className="flex items-start gap-2 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] p-3 text-[#4C1D95]">
                     <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B47E9]" />
                     <span>
-                      Once the owner approves your cancellation request, your submitted payment ({formatPeso(cancelPay.amount)}) will automatically be logged as <strong>Refunded</strong>.
+                      Once the owner approves your cancellation request, your payment ({formatPeso(cancelPay.amount)}) will automatically be marked as <strong>Refunded</strong>.
                     </span>
                   </div>
                 )}

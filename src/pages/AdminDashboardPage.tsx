@@ -46,6 +46,12 @@ import {
   formatPeso,
   getOneYearLaterISO,
   getTodayISO,
+  validateEmailWithDomainCheck,
+  validatePasswordChange,
+  validatePaymentAccountName,
+  validatePaymentAccountNumber,
+  validatePaymentReference,
+  validatePhoneNumber,
 } from '../utils/rentalHelpers';
 import { VehicleMedia } from '../components/VehicleMedia';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
@@ -821,6 +827,12 @@ export function AdminDashboardPage({
     setAdmErr('');
     setAdmSavedMsg('');
     if (!admFirst.trim() || !admLast.trim()) return;
+    const resolvedPhone = admPhone.trim() || (isSuperAdmin ? '0917 555 0000' : '');
+    const phoneErr = validatePhoneNumber(resolvedPhone);
+    if (phoneErr) {
+      setAdmErr(phoneErr);
+      return;
+    }
     const cleanLic = admLicense.trim().toUpperCase();
     if (!isSuperAdmin && (!cleanLic || !/^[A-Z0-9-]{6,20}$/.test(cleanLic))) {
       setAdmErr("Enter a valid LTO driver's license number (e.g. N01-23-000123).");
@@ -843,7 +855,7 @@ export function AdminDashboardPage({
       await onUpdateProfile({
         first: admFirst.trim(),
         last: admLast.trim(),
-        phone: admPhone.trim() || '0917 555 0000',
+        phone: resolvedPhone,
         license: isSuperAdmin ? cleanLic || 'SUPER-ADMIN' : cleanLic,
         licenseExpiry: admLicenseExpiry || undefined,
         licenseFileName: admLicenseFileName || undefined,
@@ -853,15 +865,15 @@ export function AdminDashboardPage({
       });
       setAdmSavedMsg(
         isSuperAdmin
-          ? 'Super Admin credentials saved and synced.'
+          ? 'Super Admin profile saved and synced.'
           : licenseChanged
           ? 'Profile saved and LTO license submitted for Super Admin approval.'
-          : 'Owner credentials saved and synced.',
+          : 'Owner profile saved and synced.',
       );
       window.setTimeout(() => setAdmSavedMsg(''), 4000);
     } catch (err) {
       setAdmErr(
-        err instanceof Error ? err.message : 'Unable to save owner credentials.',
+        err instanceof Error ? err.message : 'Unable to save profile details.',
       );
     }
   };
@@ -870,12 +882,9 @@ export function AdminDashboardPage({
     e.preventDefault();
     setAdmPwErr('');
     setAdmPwMsg('');
-    if (admNewPw.length < 8) {
-      setAdmPwErr('New password must be at least 8 characters.');
-      return;
-    }
-    if (admNewPw !== admConfPw) {
-      setAdmPwErr('New passwords do not match.');
+    const pwErr = validatePasswordChange(admCurPw, admNewPw, admConfPw);
+    if (pwErr) {
+      setAdmPwErr(pwErr);
       return;
     }
     setAdmPwBusy(true);
@@ -889,6 +898,10 @@ export function AdminDashboardPage({
       setAdmNewPw('');
       setAdmConfPw('');
       setAdmPwMsg('Admin password updated and synced.');
+    } catch (err) {
+      setAdmPwErr(
+        err instanceof Error ? err.message : 'Unable to change password.',
+      );
     } finally {
       setAdmPwBusy(false);
     }
@@ -4040,13 +4053,13 @@ export function AdminDashboardPage({
 
               <div className="rounded-2xl border border-[#E2E5EC] bg-white p-6 space-y-2.5 text-xs">
                 <h3 className="font-display text-base font-bold text-[#1C1F26]">
-                  Centralized database sync
+                  Account &amp; booking sync
                 </h3>
                 <p className="font-semibold text-[#1E6B34]">
-                  Connected to centralized SQL database (synced across all devices)
+                  Connected and synced across all your devices
                 </p>
                 <p className="leading-relaxed text-[#5B606B]">
-                  All accounts, vehicle listings, availability calendars, reservations, payments, and notifications share one central database without third-party sign-in redirects.
+                  Your account, listed cars, calendar availability, bookings, payments, and alerts stay updated in one shared place.
                 </p>
               </div>
 
@@ -5336,19 +5349,38 @@ export function AdminDashboardPage({
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 px-4 py-6"
         >
           <form
+            noValidate
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
               if (saModalBusy) return;
               setSaModalError('');
+              const nameErr = validatePaymentAccountName(saEditPay.accountName);
+              if (nameErr) {
+                setSaModalError(nameErr);
+                return;
+              }
+              const acctErr = validatePaymentAccountNumber(
+                saEditPay.method,
+                saEditPay.accountNumber,
+              );
+              if (acctErr) {
+                setSaModalError(acctErr);
+                return;
+              }
+              const refErr = validatePaymentReference(saEditPay.method, saEditPay.ref);
+              if (refErr) {
+                setSaModalError(refErr);
+                return;
+              }
               setSaModalBusy(true);
               try {
                 await onEditPayment({
                   id: saEditPay.id,
                   method: saEditPay.method,
-                  accountName: saEditPay.accountName,
-                  accountNumber: saEditPay.accountNumber,
-                  ref: saEditPay.ref,
+                  accountName: saEditPay.accountName.trim(),
+                  accountNumber: saEditPay.accountNumber.trim(),
+                  ref: saEditPay.ref.trim(),
                   amount: saEditPay.amount,
                   status: saEditPay.status,
                   rejectionReason: saEditPay.rejectionReason || null,
@@ -5538,19 +5570,34 @@ export function AdminDashboardPage({
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 px-4 py-6"
         >
           <form
+            noValidate
             onClick={(e) => e.stopPropagation()}
             onSubmit={async (e) => {
               e.preventDefault();
               if (saModalBusy) return;
               setSaModalError('');
+              if (!saEditUser.first.trim() || !saEditUser.last.trim()) {
+                setSaModalError('First and last name are required.');
+                return;
+              }
+              const emailErr = validateEmailWithDomainCheck(saEditUser.email);
+              if (emailErr) {
+                setSaModalError(emailErr);
+                return;
+              }
+              const phoneErr = validatePhoneNumber(saEditUser.phone);
+              if (phoneErr) {
+                setSaModalError(phoneErr);
+                return;
+              }
               setSaModalBusy(true);
               try {
                 await onEditUser({
                   userId: saEditUser.userId,
-                  first: saEditUser.first,
-                  last: saEditUser.last,
-                  email: saEditUser.email,
-                  phone: saEditUser.phone,
+                  first: saEditUser.first.trim(),
+                  last: saEditUser.last.trim(),
+                  email: saEditUser.email.trim(),
+                  phone: saEditUser.phone.trim(),
                   license: saEditUser.license,
                   licenseExpiry: saEditUser.licenseExpiry || null,
                   licenseStatus: saEditUser.licenseStatus,

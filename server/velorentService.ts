@@ -23,6 +23,15 @@ import {
   type Vehicle,
   type VehicleCategory,
 } from '../src/types.ts';
+import {
+  validateCardExpiry,
+  validateEmailWithDomainCheck,
+  validatePasswordChange,
+  validatePaymentAccountName,
+  validatePaymentAccountNumber,
+  validatePaymentReference,
+  validatePhoneNumber,
+} from '../src/utils/rentalHelpers.ts';
 
 export const SUPER_ADMIN_EMAIL = 'jhonrouvickatienza@gmail.com';
 
@@ -568,6 +577,14 @@ export async function signupUser(rawInput: unknown) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid signup information.');
   }
   const input = parsed.data;
+  const emailError = validateEmailWithDomainCheck(input.email);
+  if (emailError) {
+    throw new HttpError(400, emailError);
+  }
+  const phoneError = validatePhoneNumber(input.phone);
+  if (phoneError) {
+    throw new HttpError(400, phoneError);
+  }
   const emailLower = input.email.toLowerCase();
   const cleanLicenseDataUrl = sanitizeImageUrl(input.licenseDataUrl);
   const passwordHash = hashPassword(input.password);
@@ -759,6 +776,10 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid profile data.');
   }
   const input = parsed.data;
+  const phoneError = validatePhoneNumber(input.phone);
+  if (phoneError) {
+    throw new HttpError(400, phoneError);
+  }
   const db = await getDb();
   const cleanLicense = input.license.trim().toUpperCase();
   if (
@@ -859,12 +880,22 @@ export async function changeUserPassword(
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid password input.');
   }
+  const pwError = validatePasswordChange(
+    parsed.data.currentPassword,
+    parsed.data.newPassword,
+  );
+  if (pwError) {
+    throw new HttpError(400, pwError);
+  }
   const db = await getDb();
   const row = await db.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
     currentUserId,
   ]);
   if (!row || !verifyPassword(parsed.data.currentPassword, row.password_hash)) {
     throw new HttpError(401, 'Current password is incorrect.');
+  }
+  if (verifyPassword(parsed.data.newPassword, row.password_hash)) {
+    throw new HttpError(400, 'New password cannot be the same as your current password.');
   }
   const nextHash = hashPassword(parsed.data.newPassword);
   await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [
@@ -1663,9 +1694,13 @@ export async function deleteReservation(
 const submitPaymentSchema = z.object({
   resId: z.number().int().positive(),
   method: z.enum(['E-wallet', 'Credit/Debit Card', 'Bank transfer']),
-  accountName: z.string().trim().min(1, 'Account / sender name is required.').max(120),
+  accountName: z.string().trim().min(1, 'Account holder name is required.').max(120),
   accountNumber: z.string().trim().min(1, 'Account / mobile number is required.').max(60),
   ref: z.string().trim().min(1, 'Payment reference number is required.').max(120),
+  walletProvider: z.enum(['GCash', 'Maya']).optional(),
+  bankName: z.string().trim().max(80).optional(),
+  cardBrand: z.enum(['Visa', 'Mastercard', 'JCB', 'Amex']).optional(),
+  cardExpiry: z.string().trim().max(10).optional(),
   proofName: z.string().trim().max(200).optional(),
   proofDataUrl: z.string().optional(),
 });
@@ -1679,6 +1714,32 @@ export async function submitPayment(
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid payment submission.');
   }
   const input = parsed.data;
+  const nameErr = validatePaymentAccountName(input.accountName);
+  if (nameErr) throw new HttpError(400, nameErr);
+
+  const acctNumErr = validatePaymentAccountNumber(input.method, input.accountNumber);
+  if (acctNumErr) throw new HttpError(400, acctNumErr);
+
+  const refErr = validatePaymentReference(input.method, input.ref);
+  if (refErr) throw new HttpError(400, refErr);
+
+  if (input.method === 'E-wallet' && !input.walletProvider) {
+    throw new HttpError(400, 'Please select your e-wallet provider (GCash or Maya).');
+  }
+  if (input.method === 'Bank transfer') {
+    const cleanBank = (input.bankName || '').trim();
+    if (cleanBank.length < 2) {
+      throw new HttpError(400, 'Please select or enter the sending bank name.');
+    }
+  }
+  if (input.method === 'Credit/Debit Card') {
+    if (!input.cardBrand) {
+      throw new HttpError(400, 'Please select your card network (Visa, Mastercard, JCB, or Amex).');
+    }
+    const expErr = validateCardExpiry(input.cardExpiry || '');
+    if (expErr) throw new HttpError(400, expErr);
+  }
+
   const cleanProofUrl = sanitizeImageUrl(input.proofDataUrl) || null;
   const today = getTodayISO();
   const db = await getDb();
@@ -1764,11 +1825,20 @@ export async function submitPayment(
       payId = ins.insertId;
     }
 
+    const channelDetail =
+      input.method === 'E-wallet' && input.walletProvider
+        ? input.walletProvider
+        : input.method === 'Bank transfer' && input.bankName
+        ? `${input.bankName} transfer`
+        : input.method === 'Credit/Debit Card' && input.cardBrand
+        ? `${input.cardBrand} •••• ${input.accountNumber}`
+        : input.method;
+
     await createNotification(tx, {
       recipientRole: 'admin',
       recipientUserId: Number(veh.owner_id),
       title: `Payment proof submitted (#${input.resId})`,
-      message: `${currentUser.first} ${currentUser.last} submitted ${input.method} ref ${input.ref} (₱${Number(resRow.total).toLocaleString('en-PH')}).`,
+      message: `${currentUser.first} ${currentUser.last} submitted ${channelDetail} ref ${input.ref} (₱${Number(resRow.total).toLocaleString('en-PH')}).`,
       kind: 'payment',
       link: `/admin?tab=payments&id=${payId}`,
     });
@@ -1902,6 +1972,12 @@ export async function superAdminUpdatePayment(
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid payment update.');
   }
   const input = parsed.data;
+  const nameErr = validatePaymentAccountName(input.accountName);
+  if (nameErr) throw new HttpError(400, nameErr);
+  const acctNumErr = validatePaymentAccountNumber(input.method, input.accountNumber);
+  if (acctNumErr) throw new HttpError(400, acctNumErr);
+  const refErr = validatePaymentReference(input.method, input.ref);
+  if (refErr) throw new HttpError(400, refErr);
   const db = await getDb();
 
   return db.transaction(async (tx) => {
@@ -2257,6 +2333,14 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
         link: input.role === 'admin' ? '/admin' : '/profile',
       });
     } else if (input.action === 'edit') {
+      const emailError = validateEmailWithDomainCheck(input.email);
+      if (emailError) {
+        throw new HttpError(400, emailError);
+      }
+      const phoneError = validatePhoneNumber(input.phone);
+      if (phoneError) {
+        throw new HttpError(400, phoneError);
+      }
       const emailLower = input.email.toLowerCase();
       const dupEmail = await tx.queryOne<{ id: number }>(
         'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?',

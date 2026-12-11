@@ -38,69 +38,69 @@ const MAX_PRICE_CEILING = 5000;
 const RENTER_STEPS = [
   {
     num: '01',
-    title: 'Browse & filter cars',
-    desc: 'Compare verified cars by seating, transmission, fuel type, hub, and transparent ₱ daily rate.',
+    title: 'Browse & compare cars',
+    desc: 'Filter available cars by seats, transmission, fuel type, pickup hub, and clear ₱ daily rates.',
   },
   {
     num: '02',
-    title: 'Check dates & drive mode',
-    desc: 'Pick available dates on the live calendar and choose self-drive or an included driver.',
+    title: 'Pick dates & drive option',
+    desc: 'Choose open dates on the live calendar and pick self-drive or a car with a driver.',
   },
   {
     num: '03',
-    title: 'Upload payment proof',
-    desc: 'Log your transfer reference and receipt screenshot directly on your booking.',
+    title: 'Send payment details',
+    desc: 'Pay via e-wallet, bank transfer, or card and submit your reference number right on your booking.',
   },
   {
     num: '04',
-    title: 'Pick up & rate trip',
-    desc: 'Collect the car at your hub and rate both the vehicle and driver after return.',
+    title: 'Pick up & rate your trip',
+    desc: 'Meet at your chosen pickup hub and rate the car and driver once your trip is complete.',
   },
 ];
 
 const OWNER_STEPS = [
   {
     num: '01',
-    title: 'List your vehicle',
-    desc: 'Add vehicle specifications, daily rates, pickup hub, and available dates.',
+    title: 'List your car',
+    desc: 'Add your car details, photos, daily rate, pickup hub, and open calendar dates.',
   },
   {
     num: '02',
-    title: 'Approve bookings',
-    desc: 'Review reservation dates and verified driver’s license details before confirming.',
+    title: 'Verify payment',
+    desc: 'Check the renter’s payment reference and receipt before approving the trip.',
   },
   {
     num: '03',
-    title: 'Verify payments',
-    desc: 'Inspect submitted references and proof images before confirming the trip.',
+    title: 'Approve the booking',
+    desc: 'Confirm the booking dates and verified driver’s license details in your Owner Portal.',
   },
   {
     num: '04',
-    title: 'Track completed trips',
-    desc: 'Mark rentals complete and monitor rental earnings from your owner portal.',
+    title: 'Complete & track earnings',
+    desc: 'Mark trips completed on return and keep track of your rental income in one place.',
   },
 ];
 
 const WHY_CARDS = [
   {
     icon: ShieldCheck,
-    title: 'Verified Renter Licenses',
-    desc: 'LTO driver’s license numbers and uploaded ID scans are reviewed before vehicle handoff.',
+    title: 'Verified Driver’s Licenses',
+    desc: 'LTO license numbers and uploaded IDs are reviewed before vehicle handoff.',
   },
   {
     icon: CalendarCheck,
-    title: 'Zero Double-Bookings',
-    desc: 'Live 1-year availability calendars block overlapping dates and owner maintenance automatically.',
+    title: 'No Double-Bookings',
+    desc: 'Live calendars automatically block reserved and unavailable dates.',
   },
   {
     icon: UserCheck,
-    title: 'Self-Drive or Chauffeur',
-    desc: 'Add an affiliated Metro Manila driver at an upfront daily rate with separate trip ratings.',
+    title: 'Self-Drive or With Driver',
+    desc: 'Drive yourself or add a trusted local driver at an upfront daily rate.',
   },
   {
     icon: FileCheck2,
-    title: 'Clear Reservation History',
-    desc: 'Booking statuses, pickup hubs, and payment records stay organized in one dashboard.',
+    title: 'Everything in One Place',
+    desc: 'Booking updates, pickup hubs, and payment receipts stay neatly organized.',
   },
 ];
 
@@ -287,7 +287,7 @@ export function HomePage({
 
           <div className="mt-12 max-w-3xl pb-10">
             <p className="text-xs font-semibold tracking-wide text-[#B7B4D4]">
-              Metro Manila peer-to-peer car rentals
+              Car rentals across Metro Manila
             </p>
             <h1 className="font-display mt-3 text-[clamp(2.25rem,4.5vw,3.75rem)] font-extrabold leading-[1.08] tracking-tight [text-wrap:balance]">
               <span className="block text-white">Skip the back-and-forth.</span>
@@ -296,14 +296,14 @@ export function HomePage({
               </span>
             </h1>
             <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#D0D3E2]">
-              Connect directly with local vehicle owners—offering transparent daily rates in PHP (₱), live date availability, optional drivers, and verified rental records in one place.
+              Book directly with verified car owners. View clear daily rates in Pesos (₱), live date availability, optional driver service, and all your booking details in one place.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#B8BCCC]">
-              <span>Zero double-bookings</span>
+              <span>No double-bookings</span>
               <span aria-hidden="true">·</span>
               <span>Verified driver&apos;s licenses</span>
               <span aria-hidden="true">·</span>
-              <span>Self-drive or chauffeur option</span>
+              <span>Self-drive or with driver</span>
             </div>
           </div>
 

@@ -30,7 +30,7 @@ export function Footer({ onNavigate }: FooterProps) {
               <span className="text-[#9E87FA]">Velo</span>Rent
             </button>
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-[#A3A8BD]">
-              Centralized peer-to-peer vehicle reservations across Metro Manila with real-time availability, optional drivers, and verified renter records.
+              Simple, reliable car rentals across Metro Manila with live calendar availability, optional drivers, and verified bookings.
             </p>
             <p className="mt-4 text-xs text-[#858B9F]">
               Makati CBD · BGC Taguig · Quezon City · Pasay NAIA · Ortigas

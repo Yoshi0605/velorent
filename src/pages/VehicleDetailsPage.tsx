@@ -410,7 +410,7 @@ export function VehicleDetailsPage({
 
               {vehicleFeedbacks.length === 0 ? (
                 <p className="mt-4 text-sm text-[#5B606B]">
-                  No completed trip reviews yet for this vehicle.
+                  No reviews yet for this car.
                 </p>
               ) : (
                 <div className="mt-4 space-y-3">
@@ -526,10 +526,10 @@ export function VehicleDetailsPage({
                   />
                   <span className="text-sm">
                     <strong className="block font-semibold text-[#1C1F26]">
-                      Include professional driver (+{formatPeso(vehicle.driverRate)} / day)
+                      Include a driver (+{formatPeso(vehicle.driverRate)} / day)
                     </strong>
                     <span className="text-xs text-[#5B606B]">
-                      Ideal for travelers unfamiliar with Metro Manila roads.
+                      Great if you prefer a local driver who knows Metro Manila routes.
                     </span>
                   </span>
                 </label>

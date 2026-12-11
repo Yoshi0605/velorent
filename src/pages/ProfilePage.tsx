@@ -7,6 +7,10 @@ import { PasswordInput } from '../components/PasswordInput';
 import { PolicyModal, PolicyTab } from '../components/PolicyModal';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { compressImageFile } from '../utils/compressImage';
+import {
+  validatePasswordChange,
+  validatePhoneNumber,
+} from '../utils/rentalHelpers';
 
 interface ProfilePageProps {
   user: User | null;
@@ -127,6 +131,11 @@ export function ProfilePage({
       setFormError("Please complete your name, contact number, and LTO driver's license number.");
       return;
     }
+    const phoneErr = validatePhoneNumber(phone);
+    if (phoneErr) {
+      setFormError(phoneErr);
+      return;
+    }
     if (needsOnboarding && !consentAgreed) {
       setFormError('Please review and accept the VeloRent Rental Policies and Data Privacy Notice.');
       return;
@@ -162,23 +171,27 @@ export function ProfilePage({
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (newPw.length < 8) {
-      setPwMsg({ ok: false, text: 'New password must be at least 8 characters.' });
+    const pwErr = validatePasswordChange(curPw, newPw, confPw);
+    if (pwErr) {
+      setPwMsg({ ok: false, text: pwErr });
       return;
     }
-    if (newPw !== confPw) {
-      setPwMsg({ ok: false, text: 'New passwords do not match.' });
-      return;
+    try {
+      const ok = await onChangePassword(curPw, newPw);
+      if (!ok) {
+        setPwMsg({ ok: false, text: 'Current password is incorrect.' });
+        return;
+      }
+      setCurPw('');
+      setNewPw('');
+      setConfPw('');
+      setPwMsg({ ok: true, text: 'Password updated and synced.' });
+    } catch (err) {
+      setPwMsg({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Unable to change password.',
+      });
     }
-    const ok = await onChangePassword(curPw, newPw);
-    if (!ok) {
-      setPwMsg({ ok: false, text: 'Current password is incorrect.' });
-      return;
-    }
-    setCurPw('');
-    setNewPw('');
-    setConfPw('');
-    setPwMsg({ ok: true, text: 'Password updated and synced.' });
   };
 
   const initials = `${user.first[0] || ''}${user.last[0] || ''}`.toUpperCase();
@@ -412,7 +425,7 @@ export function ProfilePage({
                         {licenseFileName || "No license scan uploaded yet"}
                       </p>
                       <p className="text-[#5B606B]">
-                        Upload a clear front image of your LTO license for faster handoff.
+                        Upload a clear front photo of your LTO license for faster verification.
                       </p>
                     </div>
                   </div>

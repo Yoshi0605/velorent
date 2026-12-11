@@ -113,42 +113,42 @@ export function PolicyModal({
           {currentTab === 'rental' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Effective for all peer-to-peer and car owner reservations managed through VeloRent across Metro Manila.
+                Applies to all car rentals booked through VeloRent across Metro Manila.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. Eligibility &amp; LTO License Verification
+                  1. Driver&apos;s License Verification
                 </h3>
                 <p>
-                  Renters must register with truthful personal details and a valid, unexpired LTO driver&apos;s license for self-drive bookings. Car owners and administrators reserve the right to verify license authenticity before releasing keys.
+                  Renters must provide accurate personal details and a valid, unexpired LTO driver&apos;s license for self-drive rentals. Car owners may check your license before handing over the keys.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Reservations &amp; Confirmation
+                  2. Bookings &amp; Approval
                 </h3>
                 <p>
-                  Submitted bookings are held pending car owner review and payment verification at checkout. Unverified or declined requests are released so dates remain open for other renters.
+                  Booking dates are held while the owner reviews your payment and license. Once your payment is verified, the owner can approve your trip. Declined or cancelled bookings reopen the dates for other renters.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. Pickup, Vehicle Care &amp; On-Time Return
+                  3. Pickup, Care &amp; Return
                 </h3>
                 <p>
-                  Vehicles must be picked up and returned at the agreed Metro Manila hub and schedule in clean, roadworthy condition. Fuel levels should match pickup inspection, and any traffic citations, RFID tolls, or damages during self-drive trips are the renter&apos;s responsibility.
+                  Please pick up and return the car on time at the agreed hub in clean, safe condition. Fuel should match the pickup level, and any traffic fines, RFID tolls, or trip damages during self-drive use are covered by the renter.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  4. Prohibited Use &amp; Account Restrictions
+                  4. Proper Use &amp; Account Rules
                 </h3>
                 <p>
-                  Subleasing, unauthorized out-of-region use, reckless driving, or repeated late returns may lead to booking cancellation and account suspension by VeloRent administrators.
+                  Subleasing, reckless driving, unauthorized long-distance trips, or repeated late returns can result in booking cancellation or account restriction.
                 </p>
               </section>
             </>
@@ -157,42 +157,42 @@ export function PolicyModal({
           {showPaymentTerms && currentTab === 'payment' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Clear payment verification, settlement, and automatic refund guidelines for VeloRent renters.
+                Simple guidelines for paying, verifying receipts, and handling refunds on VeloRent.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. Accepted Payment Channels
+                  1. Accepted Payment Methods
                 </h3>
                 <p>
-                  VeloRent accepts GCash/Maya E-wallets, InstaPay/PESONet bank transfers, and authorized card references. Always verify that the account name and total Peso amount match your reservation summary.
+                  You can pay via GCash/Maya e-wallets, InstaPay/PESONet bank transfer, or card. Make sure your account name and total Peso amount match your booking summary.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Proof Submission &amp; Owner Verification
+                  2. Payment Proof &amp; Owner Check
                 </h3>
                 <p>
-                  Upload a clear screenshot or receipt showing the reference number and date. The car owner reviews submitted proofs before releasing the vehicle for pickup.
+                  Enter your reference number and upload a clear receipt screenshot when possible. The car owner verifies your payment before confirming the reservation.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. Rejected Bookings &amp; Automatic Refunds
+                  3. Declined Bookings &amp; Refunds
                 </h3>
                 <p>
-                  If a paid reservation or payment proof is rejected by the car owner, VeloRent automatically generates a full refund record with a unique refund reference number (<span className="font-mono-num">RFND-...</span>) and visible rejection reason in My bookings and your printable receipt.
+                  If a paid booking or payment is declined, or a cancellation request is approved, VeloRent automatically logs a full refund record with a reference number (<span className="font-mono-num">RFND-...</span>) in My bookings and on your receipt.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  4. Resubmitting Corrected Payment Proof
+                  4. Updating Rejected Payment Details
                 </h3>
                 <p>
-                  If only your payment screenshot was rejected (for example, blurred receipt or mismatched reference) while your reservation remains active, you may upload a corrected proof directly from My bookings.
+                  If only your payment proof was rejected (for example, a blurry photo or wrong reference) and your booking is still open, you can submit updated payment details in My bookings.
                 </p>
               </section>
             </>
@@ -201,42 +201,42 @@ export function PolicyModal({
           {currentTab === 'privacy' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                In compliance with the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong> and its Implementing Rules and Regulations.
+                Protected under the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong>.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. Personal Information Collected
+                  1. Details We Collect
                 </h3>
                 <p>
-                  When you create a VeloRent account or submit a reservation, we collect your full name, email address, contact number, LTO driver&apos;s license number, expiration date, uploaded license copy, and reservation details.
+                  When you register or book a car, we collect your name, email, contact number, LTO driver&apos;s license number and photo, and your booking and payment details.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Purpose &amp; Lawful Processing
+                  2. How We Use Your Details
                 </h3>
                 <p>
-                  Your personal data is processed strictly to verify renter eligibility, coordinate vehicle pickups and driver assignments across Metro Manila hubs, confirm booking payments, prevent fraud, and maintain rental safety records.
+                  We use your information only to verify your license, coordinate car pickups and drivers across Metro Manila hubs, confirm payments, prevent misuse, and keep rental records accurate.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. Data Sharing &amp; Storage Security
+                  3. Access &amp; Protection
                 </h3>
                 <p>
-                  Information is accessible only to authorized VeloRent administrators and the car owner handling your reservation. We do not sell, rent, or disclose your personal records or license images to third-party advertisers.
+                  Your details are shared only with the car owner handling your booking and authorized VeloRent admins. We never sell or share your personal details or license photos with advertisers.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  4. Your Rights Under RA 10173
+                  4. Your Privacy Rights
                 </h3>
                 <p>
-                  As a data subject, you have the right to be informed, access your stored account information, request corrections to inaccurate license or contact details via your Profile page, or request account and data removal once all active rentals are settled.
+                  You can view and update your profile or license details anytime on your Profile page, or ask the Super Admin to remove your account once all active bookings are finished.
                 </p>
               </section>
             </>

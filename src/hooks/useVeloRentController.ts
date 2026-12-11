@@ -259,6 +259,10 @@ export function useVeloRentController(onNavigateHome: () => void) {
       accountName: string;
       accountNumber: string;
       ref: string;
+      walletProvider?: 'GCash' | 'Maya';
+      bankName?: string;
+      cardBrand?: 'Visa' | 'Mastercard' | 'JCB' | 'Amex';
+      cardExpiry?: string;
       proofName?: string;
       proofDataUrl?: string;
     }) => {
@@ -349,7 +353,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
           return false;
         }
         reportError(err, 'Unable to change password.');
-        return false;
+        throw err;
       }
     },
     [reportError],

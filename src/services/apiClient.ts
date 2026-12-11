@@ -232,6 +232,10 @@ export function apiSubmitPayment(payload: {
   accountName: string;
   accountNumber: string;
   ref: string;
+  walletProvider?: 'GCash' | 'Maya';
+  bankName?: string;
+  cardBrand?: 'Visa' | 'Mastercard' | 'JCB' | 'Amex';
+  cardExpiry?: string;
   proofName?: string;
   proofDataUrl?: string;
 }): Promise<{ payment: Payment }> {

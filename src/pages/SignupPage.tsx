@@ -7,6 +7,10 @@ import { PasswordInput } from '../components/PasswordInput';
 import { PolicyModal, PolicyTab } from '../components/PolicyModal';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { compressImageFile } from '../utils/compressImage';
+import {
+  validateEmailWithDomainCheck,
+  validatePhoneNumber,
+} from '../utils/rentalHelpers';
 
 interface SignupPageProps {
   user: User | null;
@@ -74,8 +78,8 @@ export function SignupPage({
     const nextErr: Record<string, string> = {
       first: first.trim() ? '' : 'First name is required.',
       last: last.trim() ? '' : 'Last name is required.',
-      email: /^\S+@\S+\.\S+$/.test(em) ? '' : 'Enter a valid email address.',
-      phone: /^[0-9+ -]{7,}$/.test(phone.trim()) ? '' : 'Enter a valid contact number.',
+      email: validateEmailWithDomainCheck(em) || '',
+      phone: validatePhoneNumber(phone) || '',
       license: /^[A-Z0-9-]{6,20}$/.test(lic)
         ? ''
         : "Enter a valid LTO driver's license number (e.g. N01-23-000123).",
@@ -107,6 +111,8 @@ export function SignupPage({
       const msg = err instanceof Error ? err.message : 'Unable to create account.';
       if (/license/i.test(msg)) {
         setErrors((prev) => ({ ...prev, license: msg }));
+      } else if (/contact|phone|digit|\+63/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, phone: msg }));
       } else {
         setErrors((prev) => ({ ...prev, email: msg }));
       }
@@ -127,8 +133,8 @@ export function SignupPage({
           <h1 className="font-display mt-1 text-2xl font-extrabold">Create a VeloRent account</h1>
           <p className="mt-1 text-sm text-[#5B606B]">
             {accountRole === 'admin'
-              ? 'Register a car owner/admin profile to list vehicles and manage reservations across all devices.'
-              : "Sign up with your LTO driver's license details to reserve vehicles across Metro Manila."}
+              ? 'Create a car owner account to list your cars and manage bookings from any device.'
+              : "Sign up with your LTO driver's license details to book cars across Metro Manila."}
           </p>
 
           <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-1">
