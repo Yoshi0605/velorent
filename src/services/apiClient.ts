@@ -166,6 +166,13 @@ export function apiToggleVehicleAvailability(id: number): Promise<{ vehicle: Veh
   });
 }
 
+export function apiDeleteVehicle(id: number): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/vehicles?id=${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
+  });
+}
+
 export function apiCreateReservation(payload: {
   vehicleId: number;
   start: string;
@@ -185,10 +192,37 @@ export function apiUpdateReservationStatus(payload: {
   status: ReservationStatus;
   adminNote?: string;
   rejectionReason?: string;
+  cancellationReason?: string;
 }): Promise<{ reservation: Reservation }> {
   return requestJson<{ reservation: Reservation }>('/api/reservations', {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  });
+}
+
+export function apiSuperAdminEditReservation(payload: {
+  id: number;
+  vehicleId?: number;
+  start: string;
+  end: string;
+  pickupHub: string;
+  withDriver: boolean;
+  status: ReservationStatus;
+  total?: number;
+  note?: string;
+  adminNote?: string | null;
+  rejectionReason?: string | null;
+}): Promise<{ reservation: Reservation }> {
+  return requestJson<{ reservation: Reservation }>('/api/reservations', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function apiDeleteReservation(id: number): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/reservations?id=${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
   });
 }
 
@@ -218,6 +252,32 @@ export function apiUpdatePaymentStatus(payload: {
   });
 }
 
+export function apiSuperAdminEditPayment(payload: {
+  id: number;
+  method: PaymentMethod;
+  accountName: string;
+  accountNumber: string;
+  ref: string;
+  amount: number;
+  status: PaymentStatus;
+  rejectionReason?: string | null;
+  refundStatus: 'None' | 'Processing' | 'Refunded';
+  refundAmount?: number | null;
+  refundRef?: string | null;
+}): Promise<{ payment: Payment }> {
+  return requestJson<{ payment: Payment }>('/api/payments', {
+    method: 'PUT',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function apiDeletePayment(id: number): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/payments?id=${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
+  });
+}
+
 export function apiSubmitFeedback(payload: {
   reservationId: number;
   rating: number;
@@ -227,6 +287,25 @@ export function apiSubmitFeedback(payload: {
   return requestJson<{ feedback: Feedback }>('/api/feedbacks', {
     method: 'POST',
     body: JSON.stringify(payload),
+  });
+}
+
+export function apiSuperAdminEditFeedback(payload: {
+  id: number;
+  rating: number;
+  driverRating?: number | null;
+  comment: string;
+}): Promise<{ feedback: Feedback }> {
+  return requestJson<{ feedback: Feedback }>('/api/feedbacks', {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function apiDeleteFeedback(id: number): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/feedbacks?id=${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
   });
 }
 
@@ -240,11 +319,35 @@ export function apiAdminUpdateCustomer(
         banReason?: string;
         banRemarks?: string;
       }
-    | { action: 'role'; userId: number; role: 'admin' | 'customer' },
+    | { action: 'role'; userId: number; role: 'admin' | 'customer' }
+    | {
+        action: 'edit';
+        userId: number;
+        first: string;
+        last: string;
+        email: string;
+        phone: string;
+        license: string;
+        licenseExpiry?: string | null;
+        licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
+        dob?: string | null;
+        address?: string | null;
+        role: 'admin' | 'customer';
+        banned: boolean;
+        banReason?: string | null;
+        banRemarks?: string | null;
+      },
 ): Promise<{ user: User }> {
   return requestJson<{ user: User }>('/api/customers', {
     method: 'PATCH',
     body: JSON.stringify(payload),
+  });
+}
+
+export function apiDeleteCustomer(id: number): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/api/customers?id=${id}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ id }),
   });
 }
 

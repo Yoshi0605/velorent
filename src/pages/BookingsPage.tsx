@@ -30,7 +30,7 @@ interface BookingsPageProps {
   deepLinkTick?: number;
   onNavigate: (path: string) => void;
   onLogout: () => void;
-  onCancelReservation: (resId: number) => void;
+  onCancelReservation: (resId: number, reason: string) => Promise<void> | void;
   onSubmitFeedback: (payload: {
     reservationId: number;
     vehicleId: number;
@@ -40,6 +40,15 @@ interface BookingsPageProps {
     withDriver: boolean;
   }) => void;
 }
+
+const CANCEL_PRESET_REASONS = [
+  'Change of travel plans',
+  'Found another vehicle',
+  'Wrong pickup dates or hub',
+  'Personal or emergency schedule change',
+  'Payment or budget adjustment',
+  'Other',
+] as const;
 
 export function BookingsPage({
   user,
@@ -64,6 +73,11 @@ export function BookingsPage({
   const [receiptResId, setReceiptResId] = useState<number | null>(
     initialReceiptResId ?? null,
   );
+  const [cancelTargetRes, setCancelTargetRes] = useState<Reservation | null>(null);
+  const [cancelPreset, setCancelPreset] = useState<string>(CANCEL_PRESET_REASONS[0]);
+  const [cancelDetails, setCancelDetails] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancelBusy, setCancelBusy] = useState(false);
 
   const myReservations = user
     ? reservations
@@ -93,7 +107,7 @@ export function BookingsPage({
   }, [receiptResId]);
 
   const activeReservations = myReservations.filter((r) =>
-    ['Pending', 'Unconfirmed', 'Approved', 'Ongoing'].includes(r.status),
+    ['Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested'].includes(r.status),
   );
   const previousReservations = myReservations.filter((r) =>
     ['Completed', 'Rejected', 'Cancelled'].includes(r.status),
@@ -114,7 +128,12 @@ export function BookingsPage({
     if (status === 'Refunded') {
       return 'text-[#6B47E9]';
     }
-    if (status === 'Pending' || status === 'Unconfirmed' || status === 'Ongoing') {
+    if (
+      status === 'Pending' ||
+      status === 'Unconfirmed' ||
+      status === 'Ongoing' ||
+      status === 'Cancel Requested'
+    ) {
       return 'text-[#B45309]';
     }
     return 'text-[#B3261E]';
@@ -270,7 +289,7 @@ export function BookingsPage({
                             >
                               View details
                             </button>
-                            {(!payment || payment.status === 'Rejected') && (
+                            {res.status !== 'Cancel Requested' && (!payment || payment.status === 'Rejected') && (
                               <button
                                 type="button"
                                 onClick={() => onNavigate(`/checkout/${res.id}`)}
@@ -280,17 +299,36 @@ export function BookingsPage({
                                 {payment?.status === 'Rejected' ? 'Resubmit payment' : 'Review & pay'}
                               </button>
                             )}
-                            {(res.status === 'Pending' || res.status === 'Unconfirmed') && (
+                            {(res.status === 'Pending' ||
+                              res.status === 'Unconfirmed' ||
+                              res.status === 'Approved') && (
                               <button
                                 type="button"
-                                onClick={() => onCancelReservation(res.id)}
+                                onClick={() => {
+                                  setCancelTargetRes(res);
+                                  setCancelPreset(CANCEL_PRESET_REASONS[0]);
+                                  setCancelDetails('');
+                                  setCancelError('');
+                                }}
                                 className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-3.5 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
                               >
-                                Cancel request
+                                Request cancellation
                               </button>
                             )}
                           </div>
                         </div>
+
+                        {res.status === 'Cancel Requested' && (
+                          <div className="flex items-start gap-2 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#78350F]">
+                            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+                            <div>
+                              <p className="font-bold">Cancellation request pending owner approval</p>
+                              <p className="mt-0.5">
+                                Submitted reason: {res.rejectionReason || 'Awaiting review'}
+                              </p>
+                            </div>
+                          </div>
+                        )}
 
                         {res.adminNote && (
                           <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] px-3.5 py-2.5 text-xs text-[#4A4F5A]">
@@ -364,6 +402,8 @@ export function BookingsPage({
                               ? res.rejectionReason ||
                                 res.adminNote ||
                                 'Declined by car owner'
+                              : res.status === 'Cancelled'
+                              ? res.rejectionReason || 'Cancelled by renter'
                               : '';
 
                           return (
@@ -389,7 +429,7 @@ export function BookingsPage({
                                 <span className={`font-semibold ${statusTone(res.status)}`}>
                                   {res.status}
                                 </span>
-                                {res.status === 'Rejected' && (
+                                {(res.status === 'Rejected' || res.status === 'Cancelled') && (
                                   <div className="mt-1 space-y-0.5">
                                     <p className="text-[11px] leading-snug text-[#991B1B]">
                                       <span className="font-semibold">Reason:</span> {reasonText}
@@ -595,6 +635,7 @@ export function BookingsPage({
                         const canResubmit =
                           p.status === 'Rejected' &&
                           linkedRes &&
+                          linkedRes.status !== 'Cancel Requested' &&
                           linkedRes.status !== 'Rejected' &&
                           linkedRes.status !== 'Cancelled';
 
@@ -848,13 +889,19 @@ export function BookingsPage({
                       </table>
                     </div>
 
-                    {receiptRes.status === 'Rejected' && (
+                    {(receiptRes.status === 'Rejected' || receiptRes.status === 'Cancelled') && (
                       <div className="rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
-                        <p className="font-bold">Reservation Decline Notice</p>
+                        <p className="font-bold">
+                          {receiptRes.status === 'Cancelled'
+                            ? 'Reservation Cancellation Reason'
+                            : 'Reservation Decline Notice'}
+                        </p>
                         <p className="mt-1 leading-relaxed">
                           {receiptRes.rejectionReason ||
                             receiptRes.adminNote ||
-                            'Declined by the car owner.'}
+                            (receiptRes.status === 'Cancelled'
+                              ? 'Cancelled by the renter.'
+                              : 'Declined by the car owner.')}
                         </p>
                       </div>
                     )}
@@ -979,6 +1026,164 @@ export function BookingsPage({
                   Close
                 </button>
               </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Renter Cancellation Modal (Preset Options + Custom Text) */}
+      {cancelTargetRes && (() => {
+        const cancelVeh = vehicles.find((v) => v.id === cancelTargetRes.vehicleId);
+        const cancelPay = payments.find((p) => p.resId === cancelTargetRes.id);
+        const hasActivePayment =
+          cancelPay && cancelPay.status !== 'Refunded' && cancelPay.status !== 'Rejected';
+
+        const handleConfirmCancel = async (e: React.FormEvent) => {
+          e.preventDefault();
+          if (cancelBusy) return;
+          setCancelError('');
+
+          const typed = cancelDetails.trim();
+          if (cancelPreset === 'Other' && !typed) {
+            setCancelError('Please type your cancellation reason.');
+            return;
+          }
+          const finalReason =
+            cancelPreset === 'Other'
+              ? typed
+              : typed
+              ? `${cancelPreset} — ${typed}`
+              : cancelPreset;
+
+          if (!finalReason.trim()) {
+            setCancelError('Please select or enter a cancellation reason.');
+            return;
+          }
+
+          setCancelBusy(true);
+          try {
+            await onCancelReservation(cancelTargetRes.id, finalReason.trim());
+            setCancelTargetRes(null);
+            setCancelDetails('');
+          } catch (err) {
+            setCancelError(
+              err instanceof Error
+                ? err.message
+                : 'Unable to submit cancellation request right now.',
+            );
+          } finally {
+            setCancelBusy(false);
+          }
+        };
+
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => !cancelBusy && setCancelTargetRes(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4 py-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
+                <div>
+                  <p className="text-xs font-semibold text-[#B3261E]">Request cancellation</p>
+                  <h2 className="font-display mt-0.5 text-lg font-extrabold text-[#1C1F26]">
+                    Reservation #{cancelTargetRes.id}
+                    {cancelVeh ? ` · ${cancelVeh.brand} ${cancelVeh.model}` : ''}
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  disabled={cancelBusy}
+                  onClick={() => setCancelTargetRes(null)}
+                  aria-label="Close cancellation dialog"
+                  className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] hover:text-[#1C1F26] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <form onSubmit={(e) => void handleConfirmCancel(e)} className="space-y-4 px-6 py-5 text-xs">
+                <p className="text-[#4A4F5A] leading-relaxed">
+                  Please choose a reason for requesting cancellation of your rental ({cancelTargetRes.start} to{' '}
+                  {cancelTargetRes.end}). The car owner will review your request before finalizing.
+                </p>
+
+                <div>
+                  <p className="mb-2 font-semibold text-[#1C1F26]">Select a reason</p>
+                  <div className="flex flex-wrap gap-2">
+                    {CANCEL_PRESET_REASONS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setCancelPreset(preset);
+                          setCancelError('');
+                        }}
+                        className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                          cancelPreset === preset
+                            ? 'border-[#B3261E] bg-[#B3261E] text-white'
+                            : 'border-[#D5D8DE] bg-white text-[#1C1F26] hover:bg-[#F8F9FB]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="renter-cancel-details" className="mb-1.5 block font-semibold text-[#1C1F26]">
+                    {cancelPreset === 'Other'
+                      ? 'Write your reason (required)'
+                      : 'Additional details (optional)'}
+                  </label>
+                  <textarea
+                    id="renter-cancel-details"
+                    rows={3}
+                    value={cancelDetails}
+                    onChange={(e) => setCancelDetails(e.target.value)}
+                    placeholder="Type more context or notes for the car owner..."
+                    className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-3 text-xs text-[#1C1F26]"
+                  />
+                </div>
+
+                {hasActivePayment && (
+                  <div className="flex items-start gap-2 rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] p-3 text-[#4C1D95]">
+                    <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6B47E9]" />
+                    <span>
+                      Once the owner approves your cancellation request, your submitted payment ({formatPeso(cancelPay.amount)}) will automatically be logged as <strong>Refunded</strong>.
+                    </span>
+                  </div>
+                )}
+
+                {cancelError && (
+                  <p role="alert" className="font-medium text-[#B3261E]">
+                    {cancelError}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] pt-4">
+                  <button
+                    type="button"
+                    disabled={cancelBusy}
+                    onClick={() => setCancelTargetRes(null)}
+                    className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 font-semibold text-[#1C1F26] cursor-pointer"
+                  >
+                    Keep booking
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={cancelBusy}
+                    className="h-9 rounded-lg bg-[#B3261E] px-4 font-semibold text-white hover:bg-[#991B1B] disabled:opacity-60 cursor-pointer"
+                  >
+                    {cancelBusy ? 'Submitting...' : 'Submit cancellation request'}
+                  </button>
+                </div>
+              </form>
             </div>
           </div>
         );

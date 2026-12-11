@@ -39,7 +39,46 @@ export const ACTIVE_RESERVATION_STATUSES = [
   'Unconfirmed',
   'Approved',
   'Ongoing',
+  'Cancel Requested',
 ] as const;
+
+export function assertOwnerLtoVerified(adminUser: User): void {
+  if (adminUser.role === 'super_admin') return;
+  if (adminUser.role === 'admin' && adminUser.licenseStatus !== 'Verified') {
+    throw new HttpError(
+      403,
+      "Your LTO driver's license must be approved by the Super Admin before performing this action.",
+    );
+  }
+}
+
+async function assertUniqueUserLicense(
+  tx: TxClient,
+  licenseValue: string,
+  excludeUserId?: number,
+): Promise<void> {
+  const trimmed = licenseValue.trim().toUpperCase();
+  if (!trimmed || trimmed === 'OWNER-ADMIN' || trimmed === 'SUPER-ADMIN') {
+    return;
+  }
+  const compact = trimmed.replace(/[-\s]+/g, '');
+  if (!compact) return;
+  const existing = excludeUserId
+    ? await tx.queryOne<{ id: number }>(
+        "SELECT id FROM users WHERE REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
+        [compact, excludeUserId],
+      )
+    : await tx.queryOne<{ id: number }>(
+        "SELECT id FROM users WHERE REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? LIMIT 1",
+        [compact],
+      );
+  if (existing) {
+    throw new HttpError(
+      409,
+      "This LTO driver's license number is already registered to another user.",
+    );
+  }
+}
 
 export function getTodayISO(): string {
   const d = new Date();
@@ -375,7 +414,7 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
   }>(
     `SELECT id, vehicle_id, start_date, end_date, status
      FROM reservations
-     WHERE status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing')`,
+     WHERE status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')`,
   );
   const availabilitySlots: AvailabilitySlot[] = availRows.map((r) => ({
     id: Number(r.id),
@@ -565,20 +604,33 @@ export async function signupUser(rawInput: unknown) {
       }
     }
 
-    const isOwnerOrSuper = isAdminRole(assignedRole);
-    const licenseNum = isOwnerOrSuper
-      ? (input.license || (assignedRole === 'super_admin' ? 'SUPER-ADMIN' : 'OWNER-ADMIN')).toUpperCase()
-      : input.license.toUpperCase();
+    const rawLic = input.license.trim().toUpperCase();
+    const isSuperAdminAccount = assignedRole === 'super_admin';
+    const licenseNum = isSuperAdminAccount
+      ? (rawLic || 'SUPER-ADMIN')
+      : rawLic;
 
     if (assignedRole === 'customer' && !/^[A-Z0-9-]{6,20}$/.test(licenseNum)) {
       throw new HttpError(400, "Enter a valid LTO driver's license number (e.g. N01-23-000123).");
     }
+    if (
+      assignedRole === 'admin' &&
+      rawLic &&
+      rawLic !== 'OWNER-ADMIN' &&
+      !/^[A-Z0-9-]{6,20}$/.test(rawLic)
+    ) {
+      throw new HttpError(400, "Enter a valid LTO driver's license number (e.g. N01-23-000123).");
+    }
 
-    const licenseStatus = isOwnerOrSuper
+    const hasRealLicense =
+      Boolean(input.licenseFileName || cleanLicenseDataUrl) ||
+      (Boolean(rawLic) && rawLic !== 'OWNER-ADMIN');
+
+    await assertUniqueUserLicense(tx, licenseNum);
+
+    const licenseStatus = isSuperAdminAccount
       ? 'Verified'
-      : input.licenseFileName || cleanLicenseDataUrl
-      ? 'Pending'
-      : licenseNum
+      : hasRealLicense
       ? 'Pending'
       : 'Not uploaded';
 
@@ -598,7 +650,7 @@ export async function signupUser(rawInput: unknown) {
         cleanLicenseDataUrl || null,
         licenseStatus,
         assignedRole,
-        isOwnerOrSuper ? 1 : 0,
+        isSuperAdminAccount ? 1 : 0,
         today,
       ],
     );
@@ -618,6 +670,22 @@ export async function signupUser(rawInput: unknown) {
           recipientUserId: Number(sa.id),
           title: `New renter registered: ${userRow.first} ${userRow.last}`,
           message: `LTO License ${licenseNum} submitted and awaiting Super Admin verification.`,
+          kind: 'license',
+          link: `/admin?tab=customers&id=${userRow.id}`,
+        });
+      }
+    } else if (assignedRole === 'admin') {
+      const superAdmins = await tx.query<{ id: number }>(
+        "SELECT id FROM users WHERE role = 'super_admin'",
+      );
+      for (const sa of superAdmins) {
+        await createNotification(tx, {
+          recipientRole: 'admin',
+          recipientUserId: Number(sa.id),
+          title: `New car owner registered: ${userRow.first} ${userRow.last}`,
+          message: hasRealLicense
+            ? `LTO License ${licenseNum || 'scan'} submitted and awaiting Super Admin approval before owner actions unlock.`
+            : 'Car owner registered without an LTO license yet. Actions stay restricted until LTO approval.',
           kind: 'license',
           link: `/admin?tab=customers&id=${userRow.id}`,
         });
@@ -692,7 +760,14 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
   }
   const input = parsed.data;
   const db = await getDb();
-  const cleanLicense = input.license.toUpperCase();
+  const cleanLicense = input.license.trim().toUpperCase();
+  if (
+    currentUser.role !== 'super_admin' &&
+    cleanLicense !== 'OWNER-ADMIN' &&
+    !/^[A-Z0-9-]{6,20}$/.test(cleanLicense)
+  ) {
+    throw new HttpError(400, "Enter a valid LTO driver's license number (e.g. N01-23-000123).");
+  }
   const cleanFileName = input.licenseFileName || null;
   const cleanDataUrl =
     input.licenseDataUrl === null
@@ -709,15 +784,19 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
   let nextLicenseStatus: User['licenseStatus'] = currentUser.licenseStatus || 'Not uploaded';
   let nextVerified = currentUser.verified ? 1 : 0;
 
-  if (isAdminRole(currentUser.role)) {
+  if (currentUser.role === 'super_admin') {
     nextLicenseStatus = 'Verified';
     nextVerified = 1;
   } else if (licenseChanged) {
-    nextLicenseStatus = cleanFileName || cleanLicense ? 'Pending' : 'Not uploaded';
+    const hasSubmittedLic =
+      Boolean(cleanFileName || cleanDataUrl) ||
+      (Boolean(cleanLicense) && cleanLicense !== 'OWNER-ADMIN');
+    nextLicenseStatus = hasSubmittedLic ? 'Pending' : 'Not uploaded';
     nextVerified = 0;
   }
 
   return db.transaction(async (tx) => {
+    await assertUniqueUserLicense(tx, cleanLicense, currentUser.id);
     await tx.execute(
       `UPDATE users
        SET first = ?, last = ?, phone = ?, license = ?, license_expiry = ?, license_file_name = ?, license_data_url = ?, license_status = ?, dob = ?, address = ?, verified = ?
@@ -738,16 +817,21 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
       ],
     );
 
-    if (currentUser.role === 'customer' && licenseChanged && (cleanFileName || cleanDataUrl)) {
+    if (
+      currentUser.role !== 'super_admin' &&
+      licenseChanged &&
+      (cleanFileName || cleanDataUrl || (cleanLicense && cleanLicense !== 'OWNER-ADMIN'))
+    ) {
       const superAdmins = await tx.query<{ id: number }>(
         "SELECT id FROM users WHERE role = 'super_admin'",
       );
+      const roleTag = currentUser.role === 'admin' ? 'Car Owner' : 'Renter';
       for (const sa of superAdmins) {
         await createNotification(tx, {
           recipientRole: 'admin',
           recipientUserId: Number(sa.id),
-          title: `LTO license scan updated: ${input.first} ${input.last}`,
-          message: `Updated driver's license (${cleanLicense}) ready for review.`,
+          title: `${roleTag} LTO license updated: ${input.first} ${input.last}`,
+          message: `Updated LTO license (${cleanLicense}) submitted for Super Admin review.`,
           kind: 'license',
           link: `/admin?tab=customers&id=${currentUser.id}`,
         });
@@ -791,12 +875,13 @@ export async function changeUserPassword(
 
 const vehicleSchema = z.object({
   id: z.number().int().positive().optional(),
+  ownerId: z.number().int().positive().optional(),
   brand: z.string().trim().min(1, 'Brand is required.').max(80),
   model: z.string().trim().min(1, 'Model is required.').max(80),
   year: z.number().int().min(1980).max(2035),
   type: z.enum(['Sedan', 'SUV', 'MPV', 'Van', 'Hatchback']),
   color: z.string().trim().min(1).max(50).default('Silver'),
-  plateNumber: z.string().trim().min(1).max(30).default('TBA-000'),
+  plateNumber: z.string().trim().min(2, 'Plate number is required.').max(30),
   seats: z.number().int().min(1).max(30),
   trans: z.enum(['Automatic', 'Manual']),
   fuel: z.enum(['Gasoline', 'Diesel', 'Electric', 'Hybrid']),
@@ -822,11 +907,17 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
   if (!isAdminRole(adminUser.role)) {
     throw new HttpError(403, 'Owner/Admin permission required.');
   }
+  assertOwnerLtoVerified(adminUser);
   const parsed = vehicleSchema.safeParse(rawInput);
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid vehicle details.');
   }
   const v = parsed.data;
+  const normalizedPlate = v.plateNumber.trim().toUpperCase();
+  const compactPlate = normalizedPlate.replace(/[-\s]+/g, '');
+  if (!compactPlate) {
+    throw new HttpError(400, 'A valid vehicle plate number is required.');
+  }
   const frontImg = sanitizeImageUrl(v.gallery?.front || v.imageUrl) || null;
   const sideImg = sanitizeImageUrl(v.gallery?.side) || null;
   const rearImg = sanitizeImageUrl(v.gallery?.rear) || null;
@@ -834,31 +925,100 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
   const cleanBlocked = Array.from(new Set(v.blocked)).sort();
 
   const db = await getDb();
-  if (v.id) {
-    const existing = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [v.id]);
-    if (!existing) throw new HttpError(404, 'Vehicle not found.');
-    if (adminUser.role !== 'super_admin' && Number(existing.owner_id) !== adminUser.id) {
-      throw new HttpError(403, 'You can only edit vehicle records added by your own account.');
+  return db.transaction(async (tx) => {
+    let resolvedOwnerId = adminUser.id;
+    if (adminUser.role === 'super_admin' && v.ownerId) {
+      const ownerRow = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [v.ownerId]);
+      if (!ownerRow) {
+        throw new HttpError(404, 'Selected vehicle owner account was not found.');
+      }
+      resolvedOwnerId = Number(ownerRow.id);
     }
 
-    await db.execute(
-      `UPDATE vehicles
-       SET brand = ?, model = ?, year = ?, type = ?, color = ?, plate_number = ?, seats = ?, trans = ?, fuel = ?, rate = ?, available = ?, hub = ?, description = ?, with_driver_available = ?, driver_rate = ?, blocked_dates_json = ?, image_url = ?, gallery_side = ?, gallery_rear = ?, gallery_interior = ?
-       WHERE id = ?`,
+    const dupPlate = v.id
+      ? await tx.queryOne<{ id: number }>(
+          "SELECT id FROM vehicles WHERE REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
+          [compactPlate, v.id],
+        )
+      : await tx.queryOne<{ id: number }>(
+          "SELECT id FROM vehicles WHERE REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? LIMIT 1",
+          [compactPlate],
+        );
+    if (dupPlate) {
+      throw new HttpError(
+        409,
+        `A vehicle with plate number "${normalizedPlate}" is already registered.`,
+      );
+    }
+
+    if (v.id) {
+      const existing = await tx.queryOne<VehicleRow>(
+        'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
+        [v.id],
+      );
+      if (!existing) throw new HttpError(404, 'Vehicle not found.');
+      if (adminUser.role !== 'super_admin' && Number(existing.owner_id) !== adminUser.id) {
+        throw new HttpError(403, 'You can only edit vehicle records added by your own account.');
+      }
+
+      const nextOwnerId =
+        adminUser.role === 'super_admin' && v.ownerId
+          ? resolvedOwnerId
+          : Number(existing.owner_id);
+
+      await tx.execute(
+        `UPDATE vehicles
+         SET owner_id = ?, brand = ?, model = ?, year = ?, type = ?, color = ?, plate_number = ?, seats = ?, trans = ?, fuel = ?, rate = ?, available = ?, hub = ?, description = ?, with_driver_available = ?, driver_rate = ?, blocked_dates_json = ?, image_url = ?, gallery_side = ?, gallery_rear = ?, gallery_interior = ?
+         WHERE id = ?`,
+        [
+          nextOwnerId,
+          v.brand,
+          v.model,
+          v.year,
+          v.type,
+          v.color,
+          normalizedPlate,
+          v.seats,
+          v.trans,
+          v.fuel,
+          v.rate,
+          v.available,
+          v.hub,
+          v.description,
+          v.withDriverAvailable ? 1 : 0,
+          v.withDriverAvailable ? v.driverRate : 0,
+          JSON.stringify(cleanBlocked),
+          frontImg,
+          sideImg,
+          rearImg,
+          interiorImg,
+          v.id,
+        ],
+      );
+      const updated = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [v.id]);
+      if (!updated) throw new HttpError(404, 'Vehicle not found.');
+      return mapVehicleRow(updated);
+    }
+
+    const res = await tx.execute(
+      `INSERT INTO vehicles
+       (owner_id, brand, model, year, type, color, plate_number, seats, trans, fuel, rate, rating, available, hub, description, with_driver_available, driver_rate, blocked_dates_json, image_url, gallery_side, gallery_rear, gallery_interior)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        resolvedOwnerId,
         v.brand,
         v.model,
         v.year,
         v.type,
         v.color,
-        v.plateNumber,
+        normalizedPlate,
         v.seats,
         v.trans,
         v.fuel,
         v.rate,
         v.available,
         v.hub,
-        v.description,
+        v.description || 'Well-maintained Metro Manila rental vehicle.',
         v.withDriverAvailable ? 1 : 0,
         v.withDriverAvailable ? v.driverRate : 0,
         JSON.stringify(cleanBlocked),
@@ -866,47 +1026,14 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
         sideImg,
         rearImg,
         interiorImg,
-        v.id,
       ],
     );
-    const updated = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [v.id]);
-    if (!updated) throw new HttpError(404, 'Vehicle not found.');
-    return mapVehicleRow(updated);
-  }
-
-  const res = await db.execute(
-    `INSERT INTO vehicles
-     (owner_id, brand, model, year, type, color, plate_number, seats, trans, fuel, rate, rating, available, hub, description, with_driver_available, driver_rate, blocked_dates_json, image_url, gallery_side, gallery_rear, gallery_interior)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [
-      adminUser.id,
-      v.brand,
-      v.model,
-      v.year,
-      v.type,
-      v.color,
-      v.plateNumber,
-      v.seats,
-      v.trans,
-      v.fuel,
-      v.rate,
-      v.available,
-      v.hub,
-      v.description || 'Well-maintained Metro Manila rental vehicle.',
-      v.withDriverAvailable ? 1 : 0,
-      v.withDriverAvailable ? v.driverRate : 0,
-      JSON.stringify(cleanBlocked),
-      frontImg,
-      sideImg,
-      rearImg,
-      interiorImg,
-    ],
-  );
-  const created = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-    res.insertId,
-  ]);
-  if (!created) throw new HttpError(500, 'Failed to retrieve created vehicle.');
-  return mapVehicleRow(created);
+    const created = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
+      res.insertId,
+    ]);
+    if (!created) throw new HttpError(500, 'Failed to retrieve created vehicle.');
+    return mapVehicleRow(created);
+  });
 }
 
 export async function toggleVehicleAvailability(
@@ -916,6 +1043,7 @@ export async function toggleVehicleAvailability(
   if (!isAdminRole(adminUser.role)) {
     throw new HttpError(403, 'Owner/Admin permission required.');
   }
+  assertOwnerLtoVerified(adminUser);
   const db = await getDb();
   const row = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
   if (!row) throw new HttpError(404, 'Vehicle not found.');
@@ -933,14 +1061,90 @@ export async function toggleVehicleAvailability(
   return mapVehicleRow(updated!);
 }
 
-export async function deleteVehicle(adminUser: User, _vehicleId: number): Promise<void> {
+export async function deleteVehicle(adminUser: User, vehicleId: number): Promise<void> {
   if (!isAdminRole(adminUser.role)) {
     throw new HttpError(403, 'Owner/Admin permission required.');
   }
-  throw new HttpError(
-    403,
-    'Recorded vehicles cannot be deleted. Toggle the vehicle to Unavailable instead.',
+  assertOwnerLtoVerified(adminUser);
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const existing = await tx.queryOne<VehicleRow>(
+      'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
+      [vehicleId],
+    );
+    if (!existing) throw new HttpError(404, 'Vehicle not found.');
+    if (adminUser.role !== 'super_admin' && Number(existing.owner_id) !== adminUser.id) {
+      throw new HttpError(403, 'You can only delete vehicles added by your own account.');
+    }
+    await tx.execute('DELETE FROM feedbacks WHERE vehicle_id = ?', [vehicleId]);
+    await tx.execute(
+      'DELETE FROM payments WHERE res_id IN (SELECT id FROM reservations WHERE vehicle_id = ?)',
+      [vehicleId],
+    );
+    await tx.execute('DELETE FROM reservations WHERE vehicle_id = ?', [vehicleId]);
+    await tx.execute('DELETE FROM vehicles WHERE id = ?', [vehicleId]);
+  });
+}
+
+async function assertNoVehicleDateConflict(
+  tx: TxClient,
+  opts: {
+    vehicleId: number;
+    start: string;
+    end: string;
+    excludeReservationId?: number;
+    checkAvailability?: boolean;
+  },
+): Promise<VehicleRow> {
+  const vehicle = await tx.queryOne<VehicleRow>(
+    'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
+    [opts.vehicleId],
   );
+  if (!vehicle) {
+    throw new HttpError(404, 'Selected vehicle could not be found.');
+  }
+  if (opts.checkAvailability !== false && vehicle.available !== 'Available') {
+    throw new HttpError(409, 'This vehicle is currently marked unavailable by its owner.');
+  }
+
+  const blockedDates = safeParseStringArray(vehicle.blocked_dates_json);
+  const hasBlockedOverlap = blockedDates.some(
+    (d) => d >= opts.start && d <= opts.end,
+  );
+  if (hasBlockedOverlap) {
+    throw new HttpError(
+      409,
+      'Selected dates overlap with owner-blocked maintenance dates.',
+    );
+  }
+
+  const conflictSql = opts.excludeReservationId
+    ? `SELECT id FROM reservations
+       WHERE vehicle_id = ?
+         AND id <> ?
+         AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
+         AND start_date <= ?
+         AND end_date >= ?
+       LIMIT 1`
+    : `SELECT id FROM reservations
+       WHERE vehicle_id = ?
+         AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
+         AND start_date <= ?
+         AND end_date >= ?
+       LIMIT 1`;
+  const conflictParams = opts.excludeReservationId
+    ? [opts.vehicleId, opts.excludeReservationId, opts.end, opts.start]
+    : [opts.vehicleId, opts.end, opts.start];
+
+  const conflict = await tx.queryOne<{ id: number }>(conflictSql, conflictParams);
+  if (conflict) {
+    throw new HttpError(
+      409,
+      'Selected dates overlap with another active reservation for this vehicle. Please pick another range.',
+    );
+  }
+
+  return vehicle;
 }
 
 const createReservationSchema = z.object({
@@ -989,43 +1193,12 @@ export async function createReservation(
   const db = await getDb();
 
   return db.transaction(async (tx) => {
-    const vehicle = await tx.queryOne<VehicleRow>(
-      'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
-      [input.vehicleId],
-    );
-    if (!vehicle) {
-      throw new HttpError(404, 'Selected vehicle could not be found.');
-    }
-    if (vehicle.available !== 'Available') {
-      throw new HttpError(409, 'This vehicle is currently marked unavailable by its owner.');
-    }
-
-    const blockedDates = safeParseStringArray(vehicle.blocked_dates_json);
-    const hasBlockedOverlap = blockedDates.some(
-      (d) => d >= input.start && d <= input.end,
-    );
-    if (hasBlockedOverlap) {
-      throw new HttpError(
-        409,
-        'Selected dates overlap with owner-blocked maintenance dates.',
-      );
-    }
-
-    const conflict = await tx.queryOne<{ id: number }>(
-      `SELECT id FROM reservations
-       WHERE vehicle_id = ?
-         AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing')
-         AND start_date <= ?
-         AND end_date >= ?
-       LIMIT 1`,
-      [input.vehicleId, input.end, input.start],
-    );
-    if (conflict) {
-      throw new HttpError(
-        409,
-        'Selected dates overlap with an existing reservation. Please pick another range.',
-      );
-    }
+    const vehicle = await assertNoVehicleDateConflict(tx, {
+      vehicleId: input.vehicleId,
+      start: input.start,
+      end: input.end,
+      checkAvailability: true,
+    });
 
     const days = countDays(input.start, input.end);
     const useDriver = Boolean(input.withDriver && vehicle.with_driver_available);
@@ -1071,9 +1244,18 @@ export async function createReservation(
 
 const reservationActionSchema = z.object({
   id: z.number().int().positive(),
-  status: z.enum(['Approved', 'Rejected', 'Ongoing', 'Completed', 'Cancelled']),
+  status: z.enum([
+    'Pending',
+    'Approved',
+    'Rejected',
+    'Ongoing',
+    'Completed',
+    'Cancel Requested',
+    'Cancelled',
+  ]),
   adminNote: z.string().trim().max(800).optional(),
   rejectionReason: z.string().trim().max(500).optional(),
+  cancellationReason: z.string().trim().max(500).optional(),
 });
 
 export async function updateReservationStatus(
@@ -1084,7 +1266,7 @@ export async function updateReservationStatus(
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid reservation update.');
   }
-  const { id, status, adminNote, rejectionReason } = parsed.data;
+  const { id, status, adminNote, rejectionReason, cancellationReason } = parsed.data;
   const db = await getDb();
 
   return db.transaction(async (tx) => {
@@ -1097,41 +1279,115 @@ export async function updateReservationStatus(
     const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
       resRow.vehicle_id,
     ]);
+    const isRenter = resRow.user_id === currentUser.id;
+    const isAuthorizedAdmin =
+      currentUser.role === 'super_admin' ||
+      (currentUser.role === 'admin' && veh !== null && Number(veh.owner_id) === currentUser.id);
+    const previousStatus = resRow.status as ReservationStatus;
 
-    if (status === 'Cancelled') {
-      const isRenter = resRow.user_id === currentUser.id;
-      const isAuthorizedAdmin =
-        currentUser.role === 'super_admin' ||
-        (currentUser.role === 'admin' && veh !== null && Number(veh.owner_id) === currentUser.id);
+    if (status === 'Cancel Requested') {
       if (!isRenter && !isAuthorizedAdmin) {
-        throw new HttpError(403, 'Not authorized to cancel this reservation.');
+        throw new HttpError(403, 'Not authorized to request cancellation for this reservation.');
       }
-      if (['Completed', 'Rejected', 'Cancelled'].includes(resRow.status)) {
-        throw new HttpError(409, `Reservation is already ${resRow.status.toLowerCase()}.`);
+      if (!isRenter && isAuthorizedAdmin) {
+        assertOwnerLtoVerified(currentUser);
+      }
+      if (!['Pending', 'Unconfirmed', 'Approved'].includes(previousStatus)) {
+        throw new HttpError(
+          409,
+          `Cannot request cancellation when reservation status is ${previousStatus}.`,
+        );
+      }
+    } else if (status === 'Cancelled') {
+      if (!isAuthorizedAdmin) {
+        throw new HttpError(
+          403,
+          isRenter
+            ? 'Direct cancellation is disabled. Please submit a cancellation request for car owner approval.'
+            : 'Only the car owner or Super Admin can approve this cancellation.',
+        );
+      }
+      assertOwnerLtoVerified(currentUser);
+      if (['Completed', 'Rejected', 'Cancelled'].includes(previousStatus)) {
+        throw new HttpError(409, `Reservation is already ${previousStatus.toLowerCase()}.`);
       }
     } else {
-      const isAuthorizedAdmin =
-        currentUser.role === 'super_admin' ||
-        (currentUser.role === 'admin' && veh !== null && Number(veh.owner_id) === currentUser.id);
       if (!isAuthorizedAdmin) {
         throw new HttpError(
           403,
           'Only the owner who listed this vehicle or the Super Admin can manage its reservation.',
         );
       }
+      assertOwnerLtoVerified(currentUser);
+
+      const isDecliningCancelRequest =
+        previousStatus === 'Cancel Requested' &&
+        (status === 'Pending' || status === 'Approved');
+
+      if (status === 'Pending' && !isDecliningCancelRequest) {
+        throw new HttpError(409, 'Only pending cancellation requests can be restored to Pending.');
+      }
+
       if (
         (status === 'Approved' || status === 'Rejected') &&
-        resRow.status !== 'Pending' &&
-        resRow.status !== 'Unconfirmed'
+        previousStatus !== 'Pending' &&
+        previousStatus !== 'Unconfirmed' &&
+        !isDecliningCancelRequest
       ) {
         throw new HttpError(409, 'Decision has already been finalized for this reservation.');
       }
+
+      if (status === 'Approved' || status === 'Ongoing') {
+        const pay = await tx.queryOne<PaymentRow>(
+          'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
+          [id],
+        );
+        if (!pay || pay.status !== 'Verified') {
+          throw new HttpError(
+            409,
+            'Payment must be verified before approving this reservation.',
+          );
+        }
+        await assertNoVehicleDateConflict(tx, {
+          vehicleId: resRow.vehicle_id,
+          start: resRow.start_date,
+          end: resRow.end_date,
+          excludeReservationId: resRow.id,
+          checkAvailability: true,
+        });
+      } else if (isDecliningCancelRequest && status === 'Pending') {
+        const pay = await tx.queryOne<PaymentRow>(
+          'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
+          [id],
+        );
+        if (pay?.status === 'Verified') {
+          throw new HttpError(
+            409,
+            'Payment is already verified; restore this reservation to Approved instead.',
+          );
+        }
+      }
     }
 
-    const cleanReason =
+    const cancelReasonText = (
+      cancellationReason ||
+      rejectionReason ||
+      resRow.rejection_reason ||
+      adminNote ||
+      (status === 'Cancel Requested' ? 'Cancellation requested by renter' : 'Cancelled by owner/admin')
+    ).trim();
+
+    const isRestoringCancel =
+      previousStatus === 'Cancel Requested' && (status === 'Pending' || status === 'Approved');
+
+    const nextRejectionReason =
       status === 'Rejected'
         ? (rejectionReason || adminNote || 'Declined by car owner').trim()
-        : null;
+        : status === 'Cancel Requested' || status === 'Cancelled'
+        ? cancelReasonText
+        : isRestoringCancel
+        ? null
+        : resRow.rejection_reason;
 
     await tx.execute(
       `UPDATE reservations
@@ -1140,21 +1396,65 @@ export async function updateReservationStatus(
       [
         status,
         adminNote !== undefined ? adminNote : resRow.admin_note,
-        cleanReason ?? resRow.rejection_reason,
+        nextRejectionReason,
         id,
       ],
     );
 
     const vehicleLabel = veh ? `${veh.brand} ${veh.model}` : `Vehicle #${resRow.vehicle_id}`;
 
-    if (status === 'Cancelled') {
+    if (status === 'Cancel Requested') {
       await createNotification(tx, {
         recipientRole: 'admin',
         recipientUserId: veh ? Number(veh.owner_id) : null,
-        title: `Reservation #${id} cancelled`,
-        message: `${currentUser.first} ${currentUser.last} cancelled ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}).`,
+        title: `Cancellation requested (#${id})`,
+        message: `${currentUser.first} ${currentUser.last} requested to cancel ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}). Review and approve or decline in Reservations.`,
+        reason: cancelReasonText || undefined,
         kind: 'info',
         link: `/admin?tab=reservations&id=${id}`,
+      });
+    } else if (status === 'Cancelled') {
+      let refundAmount: number | undefined;
+      const pay = await tx.queryOne<PaymentRow>(
+        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
+        [id],
+      );
+      if (pay && pay.status !== 'Refunded' && pay.status !== 'Rejected') {
+        const refundRef = `RFND-${String(pay.id).padStart(4, '0')}-${String(Date.now()).slice(-4)}`;
+        const today = getTodayISO();
+        refundAmount = Number(pay.amount);
+        await tx.execute(
+          `UPDATE payments
+           SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
+           WHERE id = ?`,
+          [cancelReasonText, refundAmount, refundRef, today, pay.id],
+        );
+      }
+
+      await createNotification(tx, {
+        recipientRole: 'customer',
+        recipientUserId: resRow.user_id,
+        title:
+          previousStatus === 'Cancel Requested'
+            ? `Cancellation request #${id} approved`
+            : `Reservation #${id} cancelled`,
+        message: refundAmount
+          ? `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was approved and an automatic refund reference was logged.`
+          : `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) has been approved.`,
+        reason: cancelReasonText || undefined,
+        refundAmount,
+        kind: refundAmount ? 'refunded' : 'info',
+        link: `/bookings?receipt=${id}`,
+      });
+    } else if (isRestoringCancel) {
+      await createNotification(tx, {
+        recipientRole: 'customer',
+        recipientUserId: resRow.user_id,
+        title: `Cancellation request #${id} declined`,
+        message: `Your cancellation request for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined. Your reservation remains ${status}.`,
+        reason: adminNote?.trim() || undefined,
+        kind: 'info',
+        link: `/bookings?receipt=${id}`,
       });
     } else if (status === 'Rejected') {
       let refundAmount: number | undefined;
@@ -1170,7 +1470,7 @@ export async function updateReservationStatus(
           `UPDATE payments
            SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
            WHERE id = ?`,
-          [cleanReason, refundAmount, refundRef, today, pay.id],
+          [nextRejectionReason, refundAmount, refundRef, today, pay.id],
         );
       }
 
@@ -1181,7 +1481,7 @@ export async function updateReservationStatus(
         message: refundAmount
           ? `Your booking for ${vehicleLabel} was declined. An automatic full refund has been logged.`
           : `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined.`,
-        reason: cleanReason || undefined,
+        reason: nextRejectionReason || undefined,
         refundAmount,
         kind: 'rejected',
         link: `/bookings?receipt=${id}`,
@@ -1191,7 +1491,7 @@ export async function updateReservationStatus(
         recipientRole: 'customer',
         recipientUserId: resRow.user_id,
         title: `Reservation #${id} approved`,
-        message: `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) is approved. View your receipt or complete payment if pending.`,
+        message: `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) is approved. View your receipt in My bookings.`,
         kind: 'approved',
         link: `/bookings?receipt=${id}`,
       });
@@ -1214,6 +1514,149 @@ export async function updateReservationStatus(
       [id],
     );
     return mapReservationRow(updated!);
+  });
+}
+
+const superAdminEditReservationSchema = z.object({
+  id: z.number().int().positive(),
+  vehicleId: z.number().int().positive().optional(),
+  start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid pick-up date.'),
+  end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid return date.'),
+  pickupHub: z.string().trim().min(1).max(140),
+  withDriver: z.boolean(),
+  status: z.enum([
+    'Pending',
+    'Unconfirmed',
+    'Approved',
+    'Ongoing',
+    'Completed',
+    'Rejected',
+    'Cancel Requested',
+    'Cancelled',
+  ]),
+  total: z.number().int().min(0).max(50_000_000).optional(),
+  note: z.string().trim().max(800).optional(),
+  adminNote: z.string().trim().max(800).optional().nullable(),
+  rejectionReason: z.string().trim().max(500).optional().nullable(),
+});
+
+export async function superAdminUpdateReservation(
+  adminUser: User,
+  rawInput: unknown,
+): Promise<Reservation> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to edit reservation records.');
+  }
+  const parsed = superAdminEditReservationSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid reservation update.');
+  }
+  const input = parsed.data;
+  if (input.end < input.start) {
+    throw new HttpError(400, 'Return date must be on or after the pick-up date.');
+  }
+
+  const db = await getDb();
+  return db.transaction(async (tx) => {
+    const resRow = await tx.queryOne<ReservationRow>(
+      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
+      [input.id],
+    );
+    if (!resRow) throw new HttpError(404, 'Reservation not found.');
+
+    const targetVehicleId = input.vehicleId ?? resRow.vehicle_id;
+    const isActiveTarget = (ACTIVE_RESERVATION_STATUSES as readonly string[]).includes(
+      input.status,
+    );
+
+    if (
+      (input.status === 'Approved' || input.status === 'Ongoing') &&
+      resRow.status !== 'Approved' &&
+      resRow.status !== 'Ongoing'
+    ) {
+      const pay = await tx.queryOne<PaymentRow>(
+        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
+        [input.id],
+      );
+      if (!pay || pay.status !== 'Verified') {
+        throw new HttpError(
+          409,
+          'Payment must be verified before setting a reservation to Approved or Ongoing.',
+        );
+      }
+    }
+
+    let veh: VehicleRow | null = null;
+    if (isActiveTarget) {
+      veh = await assertNoVehicleDateConflict(tx, {
+        vehicleId: targetVehicleId,
+        start: input.start,
+        end: input.end,
+        excludeReservationId: input.id,
+        checkAvailability: false,
+      });
+    } else {
+      veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
+        targetVehicleId,
+      ]);
+      if (!veh) throw new HttpError(404, 'Selected vehicle could not be found.');
+    }
+
+    const days = countDays(input.start, input.end);
+    const useDriver = Boolean(input.withDriver && veh.with_driver_available);
+    const driverFeeTotal = useDriver ? days * Number(veh.driver_rate) : 0;
+    const computedTotal =
+      input.total !== undefined
+        ? input.total
+        : days * Number(veh.rate) + driverFeeTotal;
+
+    await tx.execute(
+      `UPDATE reservations
+       SET vehicle_id = ?, start_date = ?, end_date = ?, pickup_hub = ?, with_driver = ?, driver_fee_total = ?, status = ?, total = ?, note = ?, admin_note = ?, rejection_reason = ?
+       WHERE id = ?`,
+      [
+        targetVehicleId,
+        input.start,
+        input.end,
+        input.pickupHub,
+        useDriver ? 1 : 0,
+        driverFeeTotal,
+        input.status,
+        computedTotal,
+        input.note !== undefined ? input.note : resRow.note,
+        input.adminNote !== undefined ? input.adminNote || null : resRow.admin_note,
+        input.rejectionReason !== undefined
+          ? input.rejectionReason || null
+          : resRow.rejection_reason,
+        input.id,
+      ],
+    );
+
+    const updated = await tx.queryOne<ReservationRow>(
+      'SELECT * FROM reservations WHERE id = ?',
+      [input.id],
+    );
+    return mapReservationRow(updated!);
+  });
+}
+
+export async function deleteReservation(
+  adminUser: User,
+  reservationId: number,
+): Promise<void> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to delete reservations.');
+  }
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const existing = await tx.queryOne<ReservationRow>(
+      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
+      [reservationId],
+    );
+    if (!existing) throw new HttpError(404, 'Reservation not found.');
+    await tx.execute('DELETE FROM feedbacks WHERE reservation_id = ?', [reservationId]);
+    await tx.execute('DELETE FROM payments WHERE res_id = ?', [reservationId]);
+    await tx.execute('DELETE FROM reservations WHERE id = ?', [reservationId]);
   });
 }
 
@@ -1252,12 +1695,26 @@ export async function submitPayment(
         'This reservation belongs to a different account. Sign in with the customer account that created it.',
       );
     }
+    if (resRow.status === 'Cancel Requested') {
+      throw new HttpError(
+        409,
+        'Payments cannot be submitted while a cancellation request is pending owner approval.',
+      );
+    }
     if (['Rejected', 'Cancelled', 'Completed'].includes(resRow.status)) {
       throw new HttpError(
         409,
         `Payments cannot be submitted for a ${resRow.status.toLowerCase()} reservation.`,
       );
     }
+
+    const veh = await assertNoVehicleDateConflict(tx, {
+      vehicleId: resRow.vehicle_id,
+      start: resRow.start_date,
+      end: resRow.end_date,
+      excludeReservationId: resRow.id,
+      checkAvailability: true,
+    });
 
     const existing = await tx.queryOne<PaymentRow>(
       'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
@@ -1307,13 +1764,9 @@ export async function submitPayment(
       payId = ins.insertId;
     }
 
-    const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      resRow.vehicle_id,
-    ]);
-
     await createNotification(tx, {
       recipientRole: 'admin',
-      recipientUserId: veh ? Number(veh.owner_id) : null,
+      recipientUserId: Number(veh.owner_id),
       title: `Payment proof submitted (#${input.resId})`,
       message: `${currentUser.first} ${currentUser.last} submitted ${input.method} ref ${input.ref} (₱${Number(resRow.total).toLocaleString('en-PH')}).`,
       kind: 'payment',
@@ -1338,6 +1791,7 @@ export async function updatePaymentStatus(
   if (!isAdminRole(adminUser.role)) {
     throw new HttpError(403, 'Owner/Admin permission required.');
   }
+  assertOwnerLtoVerified(adminUser);
   const parsed = paymentDecisionSchema.safeParse(rawInput);
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid payment update.');
@@ -1366,6 +1820,25 @@ export async function updatePaymentStatus(
     }
 
     if (status === 'Verified') {
+      const resRow = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
+        [pay.res_id],
+      );
+      if (!resRow) throw new HttpError(404, 'Linked reservation not found.');
+      if (['Rejected', 'Cancelled'].includes(resRow.status)) {
+        throw new HttpError(
+          409,
+          `Cannot verify payment for a ${resRow.status.toLowerCase()} reservation.`,
+        );
+      }
+      await assertNoVehicleDateConflict(tx, {
+        vehicleId: resRow.vehicle_id,
+        start: resRow.start_date,
+        end: resRow.end_date,
+        excludeReservationId: resRow.id,
+        checkAvailability: true,
+      });
+
       await tx.execute("UPDATE payments SET status = 'Verified' WHERE id = ?", [id]);
       await createNotification(tx, {
         recipientRole: 'customer',
@@ -1401,6 +1874,128 @@ export async function updatePaymentStatus(
     const updated = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [id]);
     return mapPaymentRow(updated!);
   });
+}
+
+const superAdminEditPaymentSchema = z.object({
+  id: z.number().int().positive(),
+  method: z.enum(['E-wallet', 'Credit/Debit Card', 'Bank transfer']),
+  accountName: z.string().trim().min(1).max(120),
+  accountNumber: z.string().trim().min(1).max(60),
+  ref: z.string().trim().min(1).max(120),
+  amount: z.number().int().min(0).max(50_000_000),
+  status: z.enum(['Pending', 'Verified', 'Rejected', 'Refunded']),
+  rejectionReason: z.string().trim().max(500).optional().nullable(),
+  refundStatus: z.enum(['None', 'Processing', 'Refunded']).default('None'),
+  refundAmount: z.number().int().min(0).max(50_000_000).optional().nullable(),
+  refundRef: z.string().trim().max(120).optional().nullable(),
+});
+
+export async function superAdminUpdatePayment(
+  adminUser: User,
+  rawInput: unknown,
+): Promise<Payment> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to edit payment records.');
+  }
+  const parsed = superAdminEditPaymentSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid payment update.');
+  }
+  const input = parsed.data;
+  const db = await getDb();
+
+  return db.transaction(async (tx) => {
+    const existing = await tx.queryOne<PaymentRow>(
+      'SELECT * FROM payments WHERE id = ? FOR UPDATE',
+      [input.id],
+    );
+    if (!existing) throw new HttpError(404, 'Payment record not found.');
+
+    const resRow = await tx.queryOne<ReservationRow>(
+      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
+      [existing.res_id],
+    );
+    if (input.status === 'Verified' && resRow) {
+      if (['Rejected', 'Cancelled'].includes(resRow.status)) {
+        throw new HttpError(
+          409,
+          `Cannot mark payment Verified while reservation is ${resRow.status.toLowerCase()}.`,
+        );
+      }
+      await assertNoVehicleDateConflict(tx, {
+        vehicleId: resRow.vehicle_id,
+        start: resRow.start_date,
+        end: resRow.end_date,
+        excludeReservationId: resRow.id,
+        checkAvailability: false,
+      });
+    }
+
+    const nextRefundedAt =
+      input.refundStatus === 'Refunded'
+        ? existing.refunded_at || getTodayISO()
+        : null;
+
+    await tx.execute(
+      `UPDATE payments
+       SET method = ?, account_name = ?, account_number = ?, ref_code = ?, amount = ?, status = ?, rejection_reason = ?, refund_status = ?, refund_amount = ?, refund_ref = ?, refunded_at = ?
+       WHERE id = ?`,
+      [
+        input.method,
+        input.accountName,
+        input.accountNumber,
+        input.ref,
+        input.amount,
+        input.status,
+        input.rejectionReason || null,
+        input.refundStatus,
+        input.refundStatus === 'Refunded'
+          ? (input.refundAmount ?? input.amount)
+          : null,
+        input.refundStatus === 'Refunded'
+          ? (input.refundRef ||
+            existing.refund_ref ||
+            `RFND-${String(input.id).padStart(4, '0')}`)
+          : null,
+        nextRefundedAt,
+        input.id,
+      ],
+    );
+
+    const updated = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [
+      input.id,
+    ]);
+    return mapPaymentRow(updated!);
+  });
+}
+
+export async function deletePayment(
+  adminUser: User,
+  paymentId: number,
+): Promise<void> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to delete payments.');
+  }
+  const db = await getDb();
+  const res = await db.execute('DELETE FROM payments WHERE id = ?', [paymentId]);
+  if (res.affectedRows === 0) {
+    throw new HttpError(404, 'Payment record not found.');
+  }
+}
+
+async function recalculateVehicleRating(tx: TxClient, vehicleId: number): Promise<void> {
+  const avgRow = await tx.queryOne<{ avg_rating: number | null }>(
+    'SELECT AVG(rating) AS avg_rating FROM feedbacks WHERE vehicle_id = ?',
+    [vehicleId],
+  );
+  const nextRating =
+    avgRow?.avg_rating !== null && avgRow?.avg_rating !== undefined
+      ? Number(Number(avgRow.avg_rating).toFixed(1))
+      : 5.0;
+  await tx.execute('UPDATE vehicles SET rating = ? WHERE id = ?', [
+    nextRating,
+    vehicleId,
+  ]);
 }
 
 const feedbackSchema = z.object({
@@ -1457,20 +2052,76 @@ export async function submitFeedback(currentUser: User, rawInput: unknown): Prom
       ],
     );
 
-    const avgRow = await tx.queryOne<{ avg_rating: number }>(
-      'SELECT AVG(rating) AS avg_rating FROM feedbacks WHERE vehicle_id = ?',
-      [resRow.vehicle_id],
-    );
-    const avg = Number(avgRow?.avg_rating || rating).toFixed(1);
-    await tx.execute('UPDATE vehicles SET rating = ? WHERE id = ?', [
-      Number(avg),
-      resRow.vehicle_id,
-    ]);
+    await recalculateVehicleRating(tx, resRow.vehicle_id);
 
     const created = await tx.queryOne<FeedbackRow>('SELECT * FROM feedbacks WHERE id = ?', [
       ins.insertId,
     ]);
     return mapFeedbackRow(created!);
+  });
+}
+
+const superAdminEditFeedbackSchema = z.object({
+  id: z.number().int().positive(),
+  rating: z.number().int().min(1).max(5),
+  driverRating: z.number().int().min(1).max(5).optional().nullable(),
+  comment: z.string().trim().min(1, 'Review comment is required.').max(1000),
+});
+
+export async function superAdminUpdateFeedback(
+  adminUser: User,
+  rawInput: unknown,
+): Promise<Feedback> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to edit reviews.');
+  }
+  const parsed = superAdminEditFeedbackSchema.safeParse(rawInput);
+  if (!parsed.success) {
+    throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid review update.');
+  }
+  const input = parsed.data;
+  const db = await getDb();
+
+  return db.transaction(async (tx) => {
+    const existing = await tx.queryOne<FeedbackRow>(
+      'SELECT * FROM feedbacks WHERE id = ? FOR UPDATE',
+      [input.id],
+    );
+    if (!existing) throw new HttpError(404, 'Review not found.');
+
+    await tx.execute(
+      'UPDATE feedbacks SET rating = ?, driver_rating = ?, comment = ? WHERE id = ?',
+      [
+        input.rating,
+        existing.with_driver ? (input.driverRating ?? existing.driver_rating ?? 5) : null,
+        input.comment,
+        input.id,
+      ],
+    );
+    await recalculateVehicleRating(tx, existing.vehicle_id);
+    const updated = await tx.queryOne<FeedbackRow>('SELECT * FROM feedbacks WHERE id = ?', [
+      input.id,
+    ]);
+    return mapFeedbackRow(updated!);
+  });
+}
+
+export async function deleteFeedback(
+  adminUser: User,
+  feedbackId: number,
+): Promise<void> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to delete reviews.');
+  }
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const existing = await tx.queryOne<FeedbackRow>(
+      'SELECT * FROM feedbacks WHERE id = ? FOR UPDATE',
+      [feedbackId],
+    );
+    if (!existing) throw new HttpError(404, 'Review not found.');
+    await tx.execute('DELETE FROM feedbacks WHERE id = ?', [feedbackId]);
+    await recalculateVehicleRating(tx, existing.vehicle_id);
   });
 }
 
@@ -1491,6 +2142,23 @@ const customerActionSchema = z.discriminatedUnion('action', [
     action: z.literal('role'),
     userId: z.number().int().positive(),
     role: z.enum(['admin', 'customer']),
+  }),
+  z.object({
+    action: z.literal('edit'),
+    userId: z.number().int().positive(),
+    first: z.string().trim().min(1, 'First name is required.').max(80),
+    last: z.string().trim().min(1, 'Last name is required.').max(80),
+    email: z.string().trim().email('Valid email is required.').max(200),
+    phone: z.string().trim().min(4, 'Contact number is required.').max(40),
+    license: z.string().trim().min(1, 'License/reference is required.').max(60),
+    licenseExpiry: z.string().trim().max(20).optional().nullable(),
+    licenseStatus: z.enum(['Verified', 'Pending', 'Not uploaded']),
+    dob: z.string().trim().max(20).optional().nullable(),
+    address: z.string().trim().max(300).optional().nullable(),
+    role: z.enum(['admin', 'customer']),
+    banned: z.boolean(),
+    banReason: z.string().trim().max(160).optional().nullable(),
+    banRemarks: z.string().trim().max(500).optional().nullable(),
   }),
 ]);
 
@@ -1527,8 +2195,9 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
         input.status === 'Verified' ? 1 : 0,
         input.userId,
       ]);
+      const isOwnerTarget = target.role === 'admin';
       await createNotification(tx, {
-        recipientRole: 'customer',
+        recipientRole: isOwnerTarget ? 'admin' : 'customer',
         recipientUserId: input.userId,
         title:
           input.status === 'Verified'
@@ -1536,10 +2205,14 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
             : 'LTO license status updated to Pending',
         message:
           input.status === 'Verified'
-            ? 'Your LTO license credentials have been verified by the VeloRent Super Admin. You are cleared for pickup.'
+            ? isOwnerTarget
+              ? 'Your LTO license has been approved by the VeloRent Super Admin. Your Owner Portal actions are now unlocked.'
+              : 'Your LTO license credentials have been verified by the VeloRent Super Admin. You are cleared for pickup.'
+            : isOwnerTarget
+            ? 'Your LTO license requires review. Update your LTO details in My Account for Super Admin approval.'
             : 'Please verify your uploaded LTO license scan in your Profile page.',
         kind: 'license',
-        link: '/profile',
+        link: isOwnerTarget ? '/admin?tab=account' : '/profile',
       });
     } else if (input.action === 'ban') {
       await tx.execute(
@@ -1563,9 +2236,10 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
         link: target.role === 'admin' ? '/admin' : '/profile',
       });
     } else if (input.action === 'role') {
+      const nextVerified = target.license_status === 'Verified' ? 1 : 0;
       await tx.execute('UPDATE users SET role = ?, verified = ? WHERE id = ?', [
         input.role,
-        input.role === 'admin' ? 1 : target.verified,
+        nextVerified,
         input.userId,
       ]);
       await createNotification(tx, {
@@ -1577,17 +2251,105 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
             : 'Account role updated to Customer',
         message:
           input.role === 'admin'
-            ? `${target.email} now has Car Owner Portal access granted by the Super Admin.`
+            ? `${target.email} now has Car Owner Portal access granted by the Super Admin.${nextVerified ? '' : ' Complete LTO license approval to unlock all owner actions.'}`
             : 'Your account role has been updated to Customer by the Super Admin.',
         kind: 'info',
         link: input.role === 'admin' ? '/admin' : '/profile',
       });
+    } else if (input.action === 'edit') {
+      const emailLower = input.email.toLowerCase();
+      const dupEmail = await tx.queryOne<{ id: number }>(
+        'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?',
+        [emailLower, input.userId],
+      );
+      if (dupEmail) {
+        throw new HttpError(409, 'Another account is already using that email address.');
+      }
+      const cleanEditedLic = input.license.trim().toUpperCase();
+      await assertUniqueUserLicense(tx, cleanEditedLic, input.userId);
+      await tx.execute(
+        `UPDATE users
+         SET first = ?, last = ?, email = ?, phone = ?, license = ?, license_expiry = ?, license_status = ?, dob = ?, address = ?, role = ?, verified = ?, banned = ?, ban_reason = ?, ban_remarks = ?
+         WHERE id = ?`,
+        [
+          input.first,
+          input.last,
+          emailLower,
+          input.phone,
+          cleanEditedLic,
+          input.licenseExpiry || null,
+          input.licenseStatus,
+          input.dob || null,
+          input.address || null,
+          input.role,
+          input.licenseStatus === 'Verified' ? 1 : 0,
+          input.banned ? 1 : 0,
+          input.banned ? input.banReason || 'Policy violation' : null,
+          input.banned ? input.banRemarks || null : null,
+          input.userId,
+        ],
+      );
     }
 
     const updated = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
       input.userId,
     ]);
     return mapUserRowToDTO(updated!);
+  });
+}
+
+export async function deleteUserAccount(
+  adminUser: User,
+  targetUserId: number,
+): Promise<void> {
+  if (adminUser.role !== 'super_admin') {
+    throw new HttpError(403, 'Super Admin authority required to delete user accounts.');
+  }
+  if (targetUserId === adminUser.id) {
+    throw new HttpError(400, 'You cannot delete your own Super Admin account.');
+  }
+  const db = await getDb();
+  await db.transaction(async (tx) => {
+    const target = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? FOR UPDATE',
+      [targetUserId],
+    );
+    if (!target) throw new HttpError(404, 'Account not found.');
+    if (target.role === 'super_admin' || target.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
+      throw new HttpError(403, 'The Super Admin account cannot be deleted.');
+    }
+
+    const impactedVehicles = await tx.query<{ vehicle_id: number }>(
+      'SELECT DISTINCT vehicle_id FROM feedbacks WHERE user_id = ?',
+      [targetUserId],
+    );
+
+    await tx.execute(
+      'DELETE FROM feedbacks WHERE user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?) OR reservation_id IN (SELECT id FROM reservations WHERE user_id = ?)',
+      [targetUserId, targetUserId, targetUserId],
+    );
+    await tx.execute(
+      'DELETE FROM payments WHERE user_id = ? OR res_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id WHERE v.owner_id = ?) OR res_id IN (SELECT id FROM reservations WHERE user_id = ?)',
+      [targetUserId, targetUserId, targetUserId],
+    );
+    await tx.execute(
+      'DELETE FROM reservations WHERE user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?)',
+      [targetUserId, targetUserId],
+    );
+    await tx.execute('DELETE FROM vehicles WHERE owner_id = ?', [targetUserId]);
+    await tx.execute('DELETE FROM notifications WHERE recipient_user_id = ?', [targetUserId]);
+    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [targetUserId]);
+    await tx.execute('DELETE FROM users WHERE id = ?', [targetUserId]);
+
+    for (const row of impactedVehicles) {
+      const stillExists = await tx.queryOne<{ id: number }>(
+        'SELECT id FROM vehicles WHERE id = ?',
+        [row.vehicle_id],
+      );
+      if (stillExists) {
+        await recalculateVehicleRating(tx, Number(row.vehicle_id));
+      }
+    }
   });
 }
 
@@ -1640,9 +2402,22 @@ export async function resetDatabaseRecords(
   if (!isAdminRole(adminUser.role)) {
     throw new HttpError(403, 'Owner/Admin permission required.');
   }
+  assertOwnerLtoVerified(adminUser);
   const db = await getDb();
 
   return db.transaction(async (tx) => {
+    if (adminUser.role === 'super_admin') {
+      const fb = await tx.execute('DELETE FROM feedbacks');
+      const pay = await tx.execute('DELETE FROM payments');
+      const res = await tx.execute('DELETE FROM reservations');
+      const ntf = await tx.execute('DELETE FROM notifications');
+      const upd = await tx.execute("UPDATE vehicles SET blocked_dates_json = '[]', rating = 5.0");
+      return {
+        deletedCount:
+          fb.affectedRows + pay.affectedRows + res.affectedRows + ntf.affectedRows + upd.affectedRows,
+      };
+    }
+
     let deletedCount = 0;
 
     const fb = await tx.execute(

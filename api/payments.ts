@@ -1,5 +1,11 @@
-import { submitPayment, updatePaymentStatus } from '../server/velorentService.ts';
 import {
+  deletePayment,
+  submitPayment,
+  superAdminUpdatePayment,
+  updatePaymentStatus,
+} from '../server/velorentService.ts';
+import {
+  getQueryParam,
   parseJsonBody,
   requireAuthenticatedUser,
   sendErrorResponse,
@@ -22,6 +28,25 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
       const body = parseJsonBody(req);
       const payment = await updatePaymentStatus(user, body);
       res.status(200).json({ payment });
+      return;
+    }
+
+    if (req.method === 'PUT') {
+      const body = parseJsonBody(req);
+      const payment = await superAdminUpdatePayment(user, body);
+      res.status(200).json({ payment });
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      const body = parseJsonBody(req);
+      const payId = Number(getQueryParam(req, 'id') || body.id);
+      if (!Number.isInteger(payId) || payId <= 0) {
+        res.status(400).json({ error: 'Valid payment id is required.' });
+        return;
+      }
+      await deletePayment(user, payId);
+      res.status(200).json({ ok: true });
       return;
     }
 

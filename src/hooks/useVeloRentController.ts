@@ -18,6 +18,11 @@ import {
   apiAdminUpdateCustomer,
   apiChangePassword,
   apiCreateReservation,
+  apiDeleteCustomer,
+  apiDeleteFeedback,
+  apiDeletePayment,
+  apiDeleteReservation,
+  apiDeleteVehicle,
   apiFetchBootstrap,
   apiLogin,
   apiLogout,
@@ -27,6 +32,9 @@ import {
   apiSignup,
   apiSubmitFeedback,
   apiSubmitPayment,
+  apiSuperAdminEditFeedback,
+  apiSuperAdminEditPayment,
+  apiSuperAdminEditReservation,
   apiToggleVehicleAvailability,
   apiUpdatePaymentStatus,
   apiUpdateProfile,
@@ -262,13 +270,19 @@ export function useVeloRentController(onNavigateHome: () => void) {
   );
 
   const handleCancelReservation = useCallback(
-    async (resId: number) => {
+    async (resId: number, reason: string) => {
       setActionError(null);
       try {
-        await apiUpdateReservationStatus({ id: resId, status: 'Cancelled' });
+        await apiUpdateReservationStatus({
+          id: resId,
+          status: 'Cancel Requested',
+          cancellationReason: reason,
+          rejectionReason: reason,
+        });
         await syncBootstrap();
       } catch (err) {
-        reportError(err, 'Unable to cancel reservation.');
+        reportError(err, 'Unable to submit cancellation request.');
+        throw err;
       }
     },
     [reportError, syncBootstrap],
@@ -318,6 +332,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
         await syncBootstrap();
       } catch (err) {
         reportError(err, 'Unable to update profile.');
+        throw err;
       }
     },
     [reportError, syncBootstrap],
@@ -353,6 +368,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
         await syncBootstrap();
       } catch (err) {
         reportError(err, 'Unable to save vehicle listing.');
+        throw err;
       }
     },
     [reportError, syncBootstrap],
@@ -470,6 +486,176 @@ export function useVeloRentController(onNavigateHome: () => void) {
     [reportError, syncBootstrap],
   );
 
+  const handleDeleteVehicle = useCallback(
+    async (vehicleId: number) => {
+      setActionError(null);
+      try {
+        await apiDeleteVehicle(vehicleId);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to delete vehicle listing.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleSuperAdminEditReservation = useCallback(
+    async (payload: {
+      id: number;
+      vehicleId?: number;
+      start: string;
+      end: string;
+      pickupHub: string;
+      withDriver: boolean;
+      status: ReservationStatus;
+      total?: number;
+      note?: string;
+      adminNote?: string | null;
+      rejectionReason?: string | null;
+    }) => {
+      setActionError(null);
+      try {
+        await apiSuperAdminEditReservation(payload);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to update reservation record.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleDeleteReservation = useCallback(
+    async (resId: number) => {
+      setActionError(null);
+      try {
+        await apiDeleteReservation(resId);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to delete reservation.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleSuperAdminEditPayment = useCallback(
+    async (payload: {
+      id: number;
+      method: PaymentMethod;
+      accountName: string;
+      accountNumber: string;
+      ref: string;
+      amount: number;
+      status: PaymentStatus;
+      rejectionReason?: string | null;
+      refundStatus: 'None' | 'Processing' | 'Refunded';
+      refundAmount?: number | null;
+      refundRef?: string | null;
+    }) => {
+      setActionError(null);
+      try {
+        await apiSuperAdminEditPayment(payload);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to update payment record.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleDeletePayment = useCallback(
+    async (paymentId: number) => {
+      setActionError(null);
+      try {
+        await apiDeletePayment(paymentId);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to delete payment record.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleSuperAdminEditUser = useCallback(
+    async (payload: {
+      userId: number;
+      first: string;
+      last: string;
+      email: string;
+      phone: string;
+      license: string;
+      licenseExpiry?: string | null;
+      licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
+      dob?: string | null;
+      address?: string | null;
+      role: 'admin' | 'customer';
+      banned: boolean;
+      banReason?: string | null;
+      banRemarks?: string | null;
+    }) => {
+      setActionError(null);
+      try {
+        await apiAdminUpdateCustomer({ action: 'edit', ...payload });
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to update user account.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleDeleteUser = useCallback(
+    async (userId: number) => {
+      setActionError(null);
+      try {
+        await apiDeleteCustomer(userId);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to delete user account.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleSuperAdminEditFeedback = useCallback(
+    async (payload: {
+      id: number;
+      rating: number;
+      driverRating?: number | null;
+      comment: string;
+    }) => {
+      setActionError(null);
+      try {
+        await apiSuperAdminEditFeedback(payload);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to update review.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
+  const handleDeleteFeedback = useCallback(
+    async (feedbackId: number) => {
+      setActionError(null);
+      try {
+        await apiDeleteFeedback(feedbackId);
+        await syncBootstrap();
+      } catch (err) {
+        reportError(err, 'Unable to delete review.');
+        throw err;
+      }
+    },
+    [reportError, syncBootstrap],
+  );
+
   const handleResetBookingsAndCalendar = useCallback(async () => {
     setActionError(null);
     const result = await apiResetRecords('bookings');
@@ -505,11 +691,20 @@ export function useVeloRentController(onNavigateHome: () => void) {
     handleChangePassword,
     handleSaveVehicle,
     handleToggleVehicleAvailability,
+    handleDeleteVehicle,
     handleUpdateReservationStatus,
+    handleSuperAdminEditReservation,
+    handleDeleteReservation,
     handleUpdatePaymentStatus,
+    handleSuperAdminEditPayment,
+    handleDeletePayment,
     handleUpdateCustomerBan,
     handleUpdateUserRole,
     handleVerifyCustomerLicense,
+    handleSuperAdminEditUser,
+    handleDeleteUser,
+    handleSuperAdminEditFeedback,
+    handleDeleteFeedback,
     handleResetBookingsAndCalendar,
   };
 }

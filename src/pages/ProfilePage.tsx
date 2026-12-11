@@ -24,7 +24,7 @@ interface ProfilePageProps {
     licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
     dob?: string;
     address?: string;
-  }) => void;
+  }) => Promise<void> | void;
   onChangePassword: (currentPw: string, newPw: string) => Promise<boolean>;
 }
 
@@ -120,7 +120,7 @@ export function ProfilePage({
   const needsOnboarding =
     user.role === 'customer' && (setupMode || !user.phone || !user.license);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
     if (!first.trim() || !last.trim() || !phone.trim() || !license.trim()) {
@@ -136,24 +136,28 @@ export function ProfilePage({
       license.trim().toUpperCase() !== user.license ||
       licenseFileName !== (user.licenseFileName || '');
 
-    onUpdateProfile({
-      first: first.trim(),
-      last: last.trim(),
-      phone: phone.trim(),
-      license: license.trim().toUpperCase(),
-      licenseExpiry: licenseExpiry || undefined,
-      licenseFileName: licenseFileName || undefined,
-      licenseDataUrl,
-      licenseStatus: licenseChanged
-        ? licenseFileName
-          ? 'Pending'
-          : 'Not uploaded'
-        : user.licenseStatus || (licenseFileName ? 'Pending' : 'Not uploaded'),
-      dob,
-      address: address.trim(),
-    });
-    setSaved(true);
-    setTimeout(() => setSaved(false), 3000);
+    try {
+      await onUpdateProfile({
+        first: first.trim(),
+        last: last.trim(),
+        phone: phone.trim(),
+        license: license.trim().toUpperCase(),
+        licenseExpiry: licenseExpiry || undefined,
+        licenseFileName: licenseFileName || undefined,
+        licenseDataUrl,
+        licenseStatus: licenseChanged
+          ? licenseFileName
+            ? 'Pending'
+            : 'Not uploaded'
+          : user.licenseStatus || (licenseFileName ? 'Pending' : 'Not uploaded'),
+        dob,
+        address: address.trim(),
+      });
+      setSaved(true);
+      setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save profile changes.');
+    }
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
@@ -198,6 +202,20 @@ export function ProfilePage({
               </p>
               <p className="text-[#4A4F5A]">
                 Please add your contact number, LTO driver&apos;s license number, and accept the Rental Policies &amp; Data Privacy Notice before reserving a vehicle.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {user.role === 'admin' && licenseStatus !== 'Verified' && (
+          <div className="mt-4 flex items-start gap-3 rounded-2xl border border-[#F3D8A8] bg-[#FFFBEB] p-4 text-xs text-[#78350F]">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#B45309]" />
+            <div className="space-y-1">
+              <p className="font-bold text-[#92400E]">
+                Owner Portal access is limited until LTO approval
+              </p>
+              <p>
+                Update your LTO driver&apos;s license number and upload a clear photo below so the Super Admin can approve your owner account to add cars and manage reservations.
               </p>
             </div>
           </div>

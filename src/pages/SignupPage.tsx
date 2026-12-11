@@ -76,12 +76,9 @@ export function SignupPage({
       last: last.trim() ? '' : 'Last name is required.',
       email: /^\S+@\S+\.\S+$/.test(em) ? '' : 'Enter a valid email address.',
       phone: /^[0-9+ -]{7,}$/.test(phone.trim()) ? '' : 'Enter a valid contact number.',
-      license:
-        accountRole === 'admin'
-          ? ''
-          : /^[A-Z0-9-]{6,20}$/.test(lic)
-          ? ''
-          : "Enter a valid LTO driver's license number (e.g. N01-23-000123).",
+      license: /^[A-Z0-9-]{6,20}$/.test(lic)
+        ? ''
+        : "Enter a valid LTO driver's license number (e.g. N01-23-000123).",
       pw: pw.length >= 8 ? '' : 'Password must be at least 8 characters.',
       pw2: pw2 === pw && pw2 ? '' : 'Passwords do not match.',
       agree: agree ? '' : 'You must agree to the rental policies.',
@@ -97,7 +94,7 @@ export function SignupPage({
         last: last.trim(),
         email: em,
         phone: phone.trim(),
-        license: accountRole === 'admin' ? lic || 'OWNER-ADMIN' : lic,
+        license: lic,
         licenseExpiry: licenseExpiry || undefined,
         licenseFileName: licenseFileName || undefined,
         licenseDataUrl,
@@ -108,7 +105,11 @@ export function SignupPage({
       onNavigate(isAdminRole(created.role) ? '/admin' : '/');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create account.';
-      setErrors((prev) => ({ ...prev, email: msg }));
+      if (/license/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, license: msg }));
+      } else {
+        setErrors((prev) => ({ ...prev, email: msg }));
+      }
     } finally {
       setSignupBusy(false);
     }
@@ -175,7 +176,7 @@ export function SignupPage({
                 <>
                   <p className="font-semibold text-[#1C1F26]">Car Owner / Admin Account</p>
                   <p className="text-[11px] text-[#5B606B]">
-                    Your vehicle listings will appear on the public Browse Vehicles catalog, while only your account receives and manages bookings, payments, and edits for the cars you add.
+                    Your listed cars appear on Browse Vehicles while only your account receives bookings and payments for them. Owner actions stay restricted until the Super Admin approves your LTO driver&apos;s license.
                   </p>
                 </>
               )}
@@ -241,55 +242,57 @@ export function SignupPage({
               </div>
             </div>
 
-            {accountRole === 'customer' && (
-              <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 space-y-3">
-                <p className="text-xs font-bold text-[#1C1F26]">Driver&apos;s license verification</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label htmlFor="s-lic" className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                      LTO License number
-                    </label>
-                    <input
-                      id="s-lic"
-                      placeholder="N01-23-000123"
-                      value={license}
-                      onChange={(e) => setLicense(e.target.value)}
-                      className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
-                    />
-                    {errors.license && <p className="mt-1 text-xs text-[#B3261E]">{errors.license}</p>}
-                  </div>
-                  <div>
-                    <label htmlFor="s-lic-exp" className="mb-1 block text-xs font-semibold text-[#5B606B]">
-                      Expiration date
-                    </label>
-                    <ThemedDatePicker
-                      id="s-lic-exp"
-                      surface="white"
-                      value={licenseExpiry}
-                      yearRange={[new Date().getFullYear(), new Date().getFullYear() + 15]}
-                      placeholder="Select expiry"
-                      onChange={setLicenseExpiry}
-                    />
-                  </div>
-                </div>
-
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-[#C5C9D6] bg-white px-3.5 py-2.5 text-xs">
-                  <span className="inline-flex items-center gap-2 font-medium text-[#4A4F5A]">
-                    <UploadCloud className="h-4 w-4 text-[#6B47E9]" />
-                    {licenseFileName
-                      ? `Uploaded: ${licenseFileName}`
-                      : "Upload scanned copy or photo of driver's license (optional)"}
-                  </span>
+            <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 space-y-3">
+              <p className="text-xs font-bold text-[#1C1F26]">
+                {accountRole === 'admin'
+                  ? "Owner LTO driver's license verification"
+                  : "Driver's license verification"}
+              </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="s-lic" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    LTO License number
+                  </label>
                   <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleLicenseUpload}
-                    className="sr-only"
+                    id="s-lic"
+                    placeholder="N01-23-000123"
+                    value={license}
+                    onChange={(e) => setLicense(e.target.value)}
+                    className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
                   />
-                  <span className="font-semibold text-[#6B47E9]">Choose file</span>
-                </label>
+                  {errors.license && <p className="mt-1 text-xs text-[#B3261E]">{errors.license}</p>}
+                </div>
+                <div>
+                  <label htmlFor="s-lic-exp" className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    Expiration date
+                  </label>
+                  <ThemedDatePicker
+                    id="s-lic-exp"
+                    surface="white"
+                    value={licenseExpiry}
+                    yearRange={[new Date().getFullYear(), new Date().getFullYear() + 15]}
+                    placeholder="Select expiry"
+                    onChange={setLicenseExpiry}
+                  />
+                </div>
               </div>
-            )}
+
+              <label className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-dashed border-[#C5C9D6] bg-white px-3.5 py-2.5 text-xs">
+                <span className="inline-flex items-center gap-2 font-medium text-[#4A4F5A]">
+                  <UploadCloud className="h-4 w-4 text-[#6B47E9]" />
+                  {licenseFileName
+                    ? `Uploaded: ${licenseFileName}`
+                    : "Upload scanned copy or photo of driver's license (recommended)"}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleLicenseUpload}
+                  className="sr-only"
+                />
+                <span className="font-semibold text-[#6B47E9]">Choose file</span>
+              </label>
+            </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>

@@ -13,6 +13,7 @@ export const ACTIVE_RESERVATION_STATUSES = [
   'Unconfirmed',
   'Approved',
   'Ongoing',
+  'Cancel Requested',
 ] as const;
 
 export function formatPeso(amount: number): string {

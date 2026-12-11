@@ -251,7 +251,7 @@ export function HomePage({
   const handleHeroSearch = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
-    document.getElementById('fleet')?.scrollIntoView({ behavior: 'smooth' });
+    document.getElementById('vehicles')?.scrollIntoView({ behavior: 'smooth' });
   };
 
   const openVehicle = (vehicleId: number) => {
@@ -419,8 +419,8 @@ export function HomePage({
         </div>
       </section>
 
-      {/* Main Fleet Catalog Section */}
-      <main id="fleet" className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
+      {/* Main Vehicle Catalog Section */}
+      <main id="vehicles" className="mx-auto max-w-6xl px-4 pt-14 sm:px-6">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">

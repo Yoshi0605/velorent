@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, FileText, ShieldCheck, UploadCloud } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  FileText,
+  ShieldCheck,
+  UploadCloud,
+} from 'lucide-react';
 import { isAdminRole, Payment, PaymentMethod, Reservation, User, Vehicle } from '../types';
-import { countDays, formatPeso } from '../utils/rentalHelpers';
+import {
+  ACTIVE_RESERVATION_STATUSES,
+  countDays,
+  formatPeso,
+} from '../utils/rentalHelpers';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { VehicleMedia } from '../components/VehicleMedia';
@@ -131,6 +142,22 @@ export function CheckoutPage({
   const days = countDays(reservation.start, reservation.end);
   const baseSubtotal = days * vehicle.rate;
 
+  const hasOverlappingOtherReservation = reservations.some(
+    (r) =>
+      r.id !== reservation.id &&
+      r.vehicleId === reservation.vehicleId &&
+      (ACTIVE_RESERVATION_STATUSES as readonly string[]).includes(r.status) &&
+      reservation.start <= r.end &&
+      r.start <= reservation.end,
+  );
+  const hasBlockedDatesConflict = vehicle.blocked.some(
+    (d) => d >= reservation.start && d <= reservation.end,
+  );
+  const hasScheduleConflict =
+    vehicle.available !== 'Available' ||
+    hasOverlappingOtherReservation ||
+    hasBlockedDatesConflict;
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -155,6 +182,12 @@ export function CheckoutPage({
     if (submitting) return;
     setErrorMsg('');
 
+    if (hasScheduleConflict) {
+      setErrorMsg(
+        'Selected reservation dates now overlap with another active booking or owner-blocked schedule. Payments cannot proceed.',
+      );
+      return;
+    }
     if (!accountName.trim()) {
       setErrorMsg('Please enter the sender / account name.');
       return;
@@ -195,7 +228,7 @@ export function CheckoutPage({
     }
   };
 
-  const isTerminalReservation = ['Rejected', 'Cancelled', 'Completed'].includes(
+  const isTerminalReservation = ['Rejected', 'Cancelled', 'Completed', 'Cancel Requested'].includes(
     reservation.status,
   );
   const isVerifiedPayment = existingPayment?.status === 'Verified';
@@ -229,10 +262,14 @@ export function CheckoutPage({
         {isTerminalReservation && !submitted ? (
           <div className="mt-6 rounded-2xl border border-[#E2E5EC] bg-white p-8">
             <h2 className="font-display text-xl font-bold text-[#1C1F26]">
-              Reservation #{reservation.id} is {reservation.status.toLowerCase()}
+              {reservation.status === 'Cancel Requested'
+                ? `Cancellation request pending for Reservation #${reservation.id}`
+                : `Reservation #${reservation.id} is ${reservation.status.toLowerCase()}`}
             </h2>
             <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#4A4F5A]">
-              Payments can no longer be submitted for a {reservation.status.toLowerCase()} reservation. Review your booking summary or refund record in My bookings.
+              {reservation.status === 'Cancel Requested'
+                ? 'Payments cannot be submitted while your cancellation request is awaiting approval from the car owner. Check updates in My bookings.'
+                : `Payments can no longer be submitted for a ${reservation.status.toLowerCase()} reservation. Review your booking summary or refund record in My bookings.`}
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
               <button
@@ -321,6 +358,19 @@ export function CheckoutPage({
               noValidate
               className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
             >
+              {hasScheduleConflict && (
+                <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E]" />
+                  <div>
+                    <p className="font-bold">Schedule conflict detected</p>
+                    <p className="mt-0.5 leading-relaxed">
+                      These reservation dates ({reservation.start} to {reservation.end}) overlap
+                      with another active reservation or unavailable dates for this vehicle.
+                      Payment cannot be submitted—please cancel this request and pick new dates.
+                    </p>
+                  </div>
+                </div>
+              )}
               {existingPayment && existingPayment.status === 'Pending' && (
                 <div className="mb-4 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] p-3 text-xs text-[#78350F]">
                   Payment proof <strong className="font-mono-num">{existingPayment.ref}</strong> is currently Pending review. Submitting below replaces your pending payment details.
@@ -526,7 +576,7 @@ export function CheckoutPage({
                   </button>
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || hasScheduleConflict}
                     className="h-10 rounded-lg bg-[#6B47E9] px-6 text-sm font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 cursor-pointer"
                   >
                     {submitting ? 'Submitting payment...' : 'Submit payment'}

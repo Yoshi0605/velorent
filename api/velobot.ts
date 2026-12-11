@@ -57,9 +57,9 @@ function formatPhp(amount: number): string {
   return `₱${Number(amount || 0).toLocaleString('en-PH')}`;
 }
 
-function buildFleetSummary(vehicles: NonNullable<VeloBotContext['vehicles']>): string {
+function buildCatalogSummary(vehicles: NonNullable<VeloBotContext['vehicles']>): string {
   if (vehicles.length === 0) {
-    return 'Catalog is currently empty (0 listed vehicles). Owners can add listings in the Owner Portal (/admin).';
+    return 'Catalog is currently empty (0 listed cars). Owners can add vehicles in the Owner Portal (/admin) once their LTO license is verified by the Super Admin.';
   }
   const sorted = [...vehicles].sort((a, b) => a.rate - b.rate);
   const availableCount = sorted.filter((v) => v.available === 'Available').length;
@@ -92,8 +92,8 @@ function buildSystemInstruction(context?: VeloBotContext): string {
   const vehicles = [...(context?.vehicles ?? [])].sort((a, b) => a.rate - b.rate);
   const bookings = context?.userBookings ?? [];
 
-  const fleetSummary = buildFleetSummary(vehicles);
-  const fleetText =
+  const catalogSummary = buildCatalogSummary(vehicles);
+  const carsListText =
     vehicles.length > 0
       ? vehicles
           .slice(0, 25)
@@ -150,18 +150,19 @@ function buildSystemInstruction(context?: VeloBotContext): string {
     'Platform workflows & rental policies:',
     '- Browsing & Filtering: Guests and logged-in users can filter by brand, model, seating capacity, transmission (Automatic/Manual), fuel type (Gasoline/Diesel/Hybrid/Electric), pickup hub, daily rate (PHP ₱), and rental dates.',
     '- Reserving a Vehicle: Sign up or log in with a valid LTO driver’s license number, open a vehicle, select available non-overlapping pickup/return dates on the 1-year live availability calendar, choose Self-Drive or With Driver (if offered), click Reserve, and proceed to Review & Pay.',
-    '- Payments & Verification: VeloRent records manual payment details and proof of payment (E-wallet / GCash, Bank Transfer, or Card reference + receipt upload). The vehicle owner manually verifies submitted proofs and updates payment and reservation statuses.',
+    '- Payments & Verification: VeloRent records manual payment details and proof of payment (E-wallet / GCash, Bank Transfer, or Card reference + receipt upload). The car owner manually verifies submitted proofs and updates payment and reservation statuses.',
+    '- Cancellations: Renters submit a cancellation request with a reason from My Bookings. The car owner (or Super Admin) reviews and approves or declines the request; approved cancellations automatically log a full refund if paid.',
     '- Ratings & Feedback: After a trip is marked Completed, customers can rate the vehicle (and the driver if driver-inclusive) on My Bookings.',
-    '- Owner Portal (/admin): Vehicle owners manage their own vehicle listings, daily rates, blocked calendar dates, reservation approvals, and payment verification.',
+    '- Owner Portal (/admin): Car owners must have their LTO driver’s license approved by the Super Admin before adding cars, editing listings, approving bookings, or verifying payments.',
     '',
     `Current page: ${context?.currentPage || '/'}`,
     userSection,
     '',
-    'Fleet summary:',
-    fleetSummary,
+    'Vehicles summary:',
+    catalogSummary,
     '',
     'Live catalog vehicles (sorted lowest to highest rate):',
-    fleetText,
+    carsListText,
     '',
     'Signed-in user reservations & payments:',
     bookingsText,
@@ -177,7 +178,7 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
     return (
       'How to Reserve on VeloRent:\n' +
       '1. Sign up or log in with your valid LTO driver’s license details.\n' +
-      '2. Browse the fleet and pick a vehicle, then choose non-overlapping pickup and return dates on its calendar.\n' +
+      '2. Browse available cars and pick a vehicle, then choose non-overlapping pickup and return dates on its calendar.\n' +
       '3. Select Self-Drive or With Driver (if offered) and click Reserve.\n' +
       '4. On Review & Pay, submit your E-wallet, Bank Transfer, or Card reference and receipt photo for owner verification.'
     );
@@ -190,9 +191,9 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
   ) {
     if (vehicles.length === 0) {
       return (
-        'Fleet Availability:\n' +
+        'Vehicle Availability:\n' +
         '• No vehicles are currently listed in the catalog.\n\n' +
-        'Car owners can sign in and add vehicle listings, daily rates, and pickup hubs in the Owner Portal.'
+        'Verified car owners can sign in and add cars, daily rates, and pickup hubs in the Owner Portal.'
       );
     }
 
@@ -280,23 +281,24 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
   if (/policy|policies|privacy|data|ra 10173|license|lto|rule|cancel|driver/.test(q)) {
     return (
       'VeloRent Rental & Privacy Policies:\n' +
-      '• Valid LTO Driver’s License: Required for self-drive rentals; details are protected under the Data Privacy Act (RA 10173).\n' +
-      '• Payment Verification: Manual E-wallet, Bank Transfer, or Card proofs are verified by the vehicle owner before pickup.\n' +
-      '• Schedules & Hubs: Vehicles must be picked up and returned on your reserved dates at the agreed Metro Manila hub.'
+      '• Valid LTO Driver’s License: Required for renters and car owners; owner portal actions unlock after Super Admin LTO approval. Details are protected under the Data Privacy Act (RA 10173).\n' +
+      '• Payment Verification: Manual E-wallet, Bank Transfer, or Card proofs are verified by the car owner before booking approval.\n' +
+      '• Cancellation Requests: Renters can request cancellation from My Bookings; the car owner reviews and approves or declines the request (approved cancellations log an automatic refund if paid).\n' +
+      '• Schedules & Hubs: Cars must be picked up and returned on your reserved dates at the agreed Metro Manila hub.'
     );
   }
 
-  const fleetNote =
+  const catalogNote =
     vehicles.length > 0
-      ? `• Live fleet: ${vehicles.length} vehicle(s) starting at ${formatPhp(vehicles[0].rate)}/day`
-      : '• Live fleet: Currently empty until an owner adds a listing';
+      ? `• Available cars: ${vehicles.length} vehicle(s) starting at ${formatPhp(vehicles[0].rate)}/day`
+      : '• Available cars: Currently empty until a verified car owner adds a listing';
   const accountNote = context?.userName
     ? `• Signed in as: ${context.userName} (${bookings.length} reservation(s))`
     : '• Guest mode: Log in to view your bookings or make a reservation';
 
   return (
     'How I Can Help:\n' +
-    `${fleetNote}\n` +
+    `${catalogNote}\n` +
     `${accountNote}\n\n` +
     'Try asking:\n' +
     '• "Compare rental rates" or "Show SUV or Sedan rates"\n' +

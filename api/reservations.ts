@@ -1,8 +1,11 @@
 import {
   createReservation,
+  deleteReservation,
+  superAdminUpdateReservation,
   updateReservationStatus,
 } from '../server/velorentService.ts';
 import {
+  getQueryParam,
   parseJsonBody,
   requireAuthenticatedUser,
   sendErrorResponse,
@@ -25,6 +28,25 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
       const body = parseJsonBody(req);
       const reservation = await updateReservationStatus(user, body);
       res.status(200).json({ reservation });
+      return;
+    }
+
+    if (req.method === 'PUT') {
+      const body = parseJsonBody(req);
+      const reservation = await superAdminUpdateReservation(user, body);
+      res.status(200).json({ reservation });
+      return;
+    }
+
+    if (req.method === 'DELETE') {
+      const body = parseJsonBody(req);
+      const resId = Number(getQueryParam(req, 'id') || body.id);
+      if (!Number.isInteger(resId) || resId <= 0) {
+        res.status(400).json({ error: 'Valid reservation id is required.' });
+        return;
+      }
+      await deleteReservation(user, resId);
+      res.status(200).json({ ok: true });
       return;
     }
 

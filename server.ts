@@ -44,8 +44,8 @@ async function startServer() {
   app.all('/api/vehicles', wrapHandler(vehiclesHandler));
   app.all('/api/reservations', wrapHandler(reservationsHandler));
   app.all('/api/payments', wrapHandler(paymentsHandler));
-  app.post('/api/feedbacks', wrapHandler(feedbacksHandler));
-  app.patch('/api/customers', wrapHandler(customersHandler));
+  app.all('/api/feedbacks', wrapHandler(feedbacksHandler));
+  app.all('/api/customers', wrapHandler(customersHandler));
   app.patch('/api/notifications', wrapHandler(notificationsHandler));
   app.post('/api/admin-reset', wrapHandler(adminResetHandler));
   app.post('/api/velobot', async (req, res) => {

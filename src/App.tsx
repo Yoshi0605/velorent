@@ -78,11 +78,20 @@ export default function App() {
     handleChangePassword,
     handleSaveVehicle,
     handleToggleVehicleAvailability,
+    handleDeleteVehicle,
     handleUpdateReservationStatus,
+    handleSuperAdminEditReservation,
+    handleDeleteReservation,
     handleUpdatePaymentStatus,
+    handleSuperAdminEditPayment,
+    handleDeletePayment,
     handleUpdateCustomerBan,
     handleUpdateUserRole,
     handleVerifyCustomerLicense,
+    handleSuperAdminEditUser,
+    handleDeleteUser,
+    handleSuperAdminEditFeedback,
+    handleDeleteFeedback,
     handleResetBookingsAndCalendar,
   } = controller;
 
@@ -141,7 +150,7 @@ export default function App() {
           reservationId={resId}
           user={currentUser}
           vehicles={db.vehicles}
-          reservations={db.reservations}
+          reservations={calendarReservations}
           payments={db.payments}
           onNavigate={navigate}
           onLogout={handleLogout}
@@ -216,6 +225,7 @@ export default function App() {
           users={db.users}
           reservations={db.reservations}
           payments={db.payments}
+          feedbacks={db.feedbacks}
           initialTab={adminTabParam || undefined}
           initialRecordId={adminIdParam ? Number(adminIdParam) : null}
           deepLinkTick={navTick}
@@ -225,10 +235,19 @@ export default function App() {
           onLogout={handleLogout}
           onSaveVehicle={handleSaveVehicle}
           onToggleVehicleAvailability={handleToggleVehicleAvailability}
+          onDeleteVehicle={handleDeleteVehicle}
           onUpdateReservationStatus={handleUpdateReservationStatus}
+          onEditReservation={handleSuperAdminEditReservation}
+          onDeleteReservation={handleDeleteReservation}
           onUpdatePaymentStatus={handleUpdatePaymentStatus}
+          onEditPayment={handleSuperAdminEditPayment}
+          onDeletePayment={handleDeletePayment}
           onUpdateCustomerBan={handleUpdateCustomerBan}
           onVerifyCustomerLicense={handleVerifyCustomerLicense}
+          onEditUser={handleSuperAdminEditUser}
+          onDeleteUser={handleDeleteUser}
+          onEditFeedback={handleSuperAdminEditFeedback}
+          onDeleteFeedback={handleDeleteFeedback}
           onUpdateProfile={handleUpdateProfile}
           onChangePassword={handleChangePassword}
           onUpdateUserRole={handleUpdateUserRole}

@@ -73,6 +73,7 @@ export type ReservationStatus =
   | 'Ongoing'
   | 'Completed'
   | 'Rejected'
+  | 'Cancel Requested'
   | 'Cancelled';
 
 export interface Reservation {
