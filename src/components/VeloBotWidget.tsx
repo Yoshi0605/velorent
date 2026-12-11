@@ -20,16 +20,178 @@ interface ChatMessage {
 const INITIAL_GREETING: ChatMessage = {
   id: 'velobot-greeting',
   role: 'model',
-  text: 'Hi! I can help with vehicles, reservations and payments. What do you need?',
+  text: 'Hi! Ask me about daily rental rates, available vehicles by category, pickup hubs, booking steps, or your payment status.',
   isGreeting: true,
 };
 
 const QUICK_PROMPTS = [
-  'How do I reserve a vehicle?',
-  'What are the rental rates?',
+  'Compare rental rates',
+  'With-driver rates',
+  'How do I reserve?',
   'Check my payment status',
   'Rental policies',
 ];
+
+function renderWithHighlightedRates(line: string) {
+  const parts = line.split(/(₱[0-9,]+(?:\.[0-9]{2})?(?:\/day)?)/g);
+  return parts.map((part, idx) =>
+    part.startsWith('₱') ? (
+      <span
+        key={idx}
+        className="font-mono font-semibold text-[#5935D6]"
+      >
+        {part}
+      </span>
+    ) : (
+      <span key={idx}>{part}</span>
+    ),
+  );
+}
+
+type ParsedBlock =
+  | { kind: 'heading'; text: string }
+  | { kind: 'step'; num: string; text: string }
+  | { kind: 'bullet'; title: string; details: string[] }
+  | { kind: 'paragraph'; text: string };
+
+function parseBotReply(raw: string): ParsedBlock[] {
+  const cleaned = raw
+    .replace(/\r\n/g, '\n')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .trim();
+  const lines = cleaned.split('\n');
+  const blocks: ParsedBlock[] = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    if (!trimmed) {
+      i += 1;
+      continue;
+    }
+
+    const bulletMatch = trimmed.match(/^(?:•|-|\*)\s+(.+)$/);
+    if (bulletMatch) {
+      const title = bulletMatch[1].trim();
+      const details: string[] = [];
+      let j = i + 1;
+      while (j < lines.length) {
+        const nextRaw = lines[j];
+        const nextTrim = nextRaw.trim();
+        if (!nextTrim) break;
+        if (/^(?:•|-|\*)\s+/.test(nextTrim) || /^\d+\.\s+/.test(nextTrim)) break;
+        if (nextTrim.endsWith(':') && nextTrim.length <= 45) break;
+        if (/^\s{2,}/.test(nextRaw) || /^(?:Self-drive|With driver|Specs|Dates|Booking|Payment):/i.test(nextTrim)) {
+          details.push(nextTrim);
+          j += 1;
+        } else {
+          break;
+        }
+      }
+      blocks.push({ kind: 'bullet', title, details });
+      i = j;
+      continue;
+    }
+
+    const stepMatch = trimmed.match(/^(\d+)\.\s+(.+)$/);
+    if (stepMatch) {
+      blocks.push({ kind: 'step', num: stepMatch[1], text: stepMatch[2].trim() });
+      i += 1;
+      continue;
+    }
+
+    if (trimmed.endsWith(':') && trimmed.length <= 56) {
+      blocks.push({ kind: 'heading', text: trimmed.slice(0, -1) });
+      i += 1;
+      continue;
+    }
+
+    blocks.push({ kind: 'paragraph', text: trimmed });
+    i += 1;
+  }
+
+  return blocks;
+}
+
+function StructuredBotMessage({ text }: { text: string }) {
+  const blocks = parseBotReply(text);
+  const isSimpleText =
+    blocks.length <= 1 && blocks.every((b) => b.kind === 'paragraph');
+
+  if (isSimpleText) {
+    return (
+      <p className="text-sm leading-relaxed text-[#1C1F26] whitespace-pre-wrap">
+        {renderWithHighlightedRates(text)}
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-2 text-sm leading-relaxed text-[#1C1F26]">
+      {blocks.map((block, idx) => {
+        if (block.kind === 'heading') {
+          return (
+            <div
+              key={idx}
+              className={`${idx > 0 ? 'pt-1.5 border-t border-[#ECEDF2]' : ''} text-[11px] font-bold uppercase tracking-wide text-[#5935D6]`}
+            >
+              {block.text}
+            </div>
+          );
+        }
+
+        if (block.kind === 'step') {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 text-[13px] leading-snug">
+              <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#EFEAFE] text-[11px] font-bold text-[#5935D6]">
+                {block.num}
+              </span>
+              <span className="flex-1">{renderWithHighlightedRates(block.text)}</span>
+            </div>
+          );
+        }
+
+        if (block.kind === 'bullet') {
+          const hasDetails = block.details.length > 0;
+          if (hasDetails) {
+            return (
+              <div
+                key={idx}
+                className="rounded-xl border border-[#E6E9F0] bg-[#F8F9FB] px-3 py-2 space-y-1"
+              >
+                <div className="text-[13px] font-semibold text-[#1C1F26]">
+                  {renderWithHighlightedRates(block.title)}
+                </div>
+                {block.details.map((detail, dIdx) => (
+                  <div key={dIdx} className="text-xs leading-relaxed text-[#4A4F5A]">
+                    {renderWithHighlightedRates(detail)}
+                  </div>
+                ))}
+              </div>
+            );
+          }
+          return (
+            <div key={idx} className="flex items-start gap-2 text-[13px] leading-snug">
+              <span
+                aria-hidden="true"
+                className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#6B47E9]"
+              />
+              <span className="flex-1">{renderWithHighlightedRates(block.title)}</span>
+            </div>
+          );
+        }
+
+        return (
+          <p key={idx} className="text-[13px] leading-relaxed text-[#2F3440]">
+            {renderWithHighlightedRates(block.text)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 export function VeloBotWidget({
   currentPage,
@@ -115,6 +277,7 @@ export function VeloBotWidget({
               brand: v.brand,
               model: v.model,
               year: v.year,
+              type: v.type,
               seats: v.seats,
               trans: v.trans,
               fuel: v.fuel,
@@ -123,6 +286,7 @@ export function VeloBotWidget({
               withDriverAvailable: v.withDriverAvailable,
               available: v.available,
               hub: v.hub,
+              rating: v.rating,
             })),
             userBookings,
           },
@@ -203,7 +367,7 @@ export function VeloBotWidget({
             className="flex-1 bg-black/25 backdrop-blur-[1px]"
           />
 
-          <aside className="flex h-full w-full max-w-[420px] flex-col border-l border-[#E2E5EC] bg-white shadow-2xl">
+          <aside className="flex h-full w-full max-w-[430px] flex-col border-l border-[#E2E5EC] bg-white shadow-2xl">
             {/* Header */}
             <div className="flex items-center justify-between bg-[#171923] px-5 py-4 text-white">
               <div className="flex items-center gap-3">
@@ -241,13 +405,17 @@ export function VeloBotWidget({
                   }`}
                 >
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed whitespace-pre-wrap ${
+                    className={`rounded-2xl px-4 py-3 ${
                       msg.role === 'user'
-                        ? 'rounded-tr-sm bg-[#6B47E9] text-white'
-                        : 'rounded-tl-sm border border-[#E2E5EC] bg-white text-[#1C1F26]'
+                        ? 'max-w-[85%] rounded-tr-sm bg-[#6B47E9] text-sm leading-relaxed text-white whitespace-pre-wrap'
+                        : 'w-full max-w-[92%] rounded-tl-sm border border-[#E2E5EC] bg-white text-[#1C1F26]'
                     }`}
                   >
-                    {msg.text}
+                    {msg.role === 'user' ? (
+                      msg.text
+                    ) : (
+                      <StructuredBotMessage text={msg.text} />
+                    )}
                   </div>
                 </div>
               ))}
