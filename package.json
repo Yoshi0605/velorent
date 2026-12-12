@@ -1,7 +1,8 @@
 {
-  "name": "react-example",
+  "name": "velorent",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
+  "description": "Centralized peer-to-peer vehicle rental platform for Metro Manila with live calendar availability, optional driver booking, verified payment proofs, and role-based dashboards.",
   "type": "module",
   "engines": {
     "node": "22.x"

@@ -4,6 +4,11 @@ dist/
 coverage/
 .DS_Store
 *.log
+*.sqlite*
+*.db
+*.tsbuildinfo
 .env*
 !.env.example
 .aistudio/
+bun.lock
+bun.lockb

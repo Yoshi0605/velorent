@@ -1,4 +1,4 @@
-import { Reservation, Vehicle, VeloRentDB } from '../types';
+import type { Reservation, Vehicle, VeloRentDB } from '../types.ts';
 
 export const METRO_MANILA_HUBS = [
   'Makati CBD (Ayala Ave)',
