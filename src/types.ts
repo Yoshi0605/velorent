@@ -90,6 +90,7 @@ export interface User {
   dob?: string;
   address?: string;
   role: UserRole;
+  pilotRole?: 'renter' | 'staff';
   banned: boolean;
   banReason?: string;
   banRemarks?: string;

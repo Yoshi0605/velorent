@@ -7,7 +7,7 @@ import {
 import {
   getQueryParam,
   parseJsonBody,
-  requireAuthenticatedUser,
+  requireAuthorizedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -15,7 +15,12 @@ import {
 
 export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise<void> {
   try {
-    const { user } = await requireAuthenticatedUser(req, true);
+    const { user } = await requireAuthorizedUser(req, {
+      allowedRoles:
+        req.method === 'PUT' || req.method === 'DELETE'
+          ? ['super_admin']
+          : ['renter', 'staff'],
+    });
 
     if (req.method === 'POST') {
       const body = parseJsonBody(req);

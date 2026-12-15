@@ -10,7 +10,6 @@ import {
   CreditCard,
   ChevronDown,
   Mail,
-  CarFront,
   Star,
 } from 'lucide-react';
 import { Feedback, FuelType, isAdminRole, Reservation, TransmissionType, User, Vehicle } from '../types';
@@ -38,8 +37,6 @@ interface HomePageProps {
 
 const ITEMS_PER_PAGE = 6;
 const MAX_PRICE_CEILING = 10000;
-const HERO_FLEET_IMAGE = '/src/assets/images/hero_manila_fleet_1797236644168.jpg';
-const SUPPORT_SHOWCASE_IMAGE = '/src/assets/images/velorent_social_preview_1797236644286.jpg';
 
 const RENTER_STEPS = [
   {
@@ -170,8 +167,6 @@ export function HomePage({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [howTab, setHowTab] = useState<'rent' | 'own'>('rent');
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [supportImgFailed, setSupportImgFailed] = useState(false);
 
   const filterOptions = useMemo(() => {
     const brands = [...new Set(vehicles.map((v) => v.brand))].sort();
@@ -353,8 +348,8 @@ export function HomePage({
             variant="hero"
           />
 
-          <div className="mt-10 grid grid-cols-1 gap-8 pb-8 lg:grid-cols-[1.12fr_0.88fr] lg:items-stretch">
-            <div className="flex flex-col justify-center">
+          <div className="mt-10 pb-8">
+            <div className="max-w-3xl">
               <p className="text-xs font-semibold tracking-wide text-[#C4B5FD]">
                 Metro Manila verified pilot fleet
               </p>
@@ -364,7 +359,7 @@ export function HomePage({
                   Book verified cars across Metro Manila.
                 </span>
               </h1>
-              <p className="mt-4 max-w-xl text-base leading-relaxed text-[#D0D3E2]">
+              <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#D0D3E2]">
                 Reserve directly with vetted Metro Manila fleet partners. Check live dates, verify your LTO license securely under RA 10173, pay via GCash or card, and sign your agreement online.
               </p>
 
@@ -402,40 +397,6 @@ export function HomePage({
                 ) : (
                   <div>Self-drive or with local driver</div>
                 )}
-              </div>
-            </div>
-
-            <div className="relative min-h-[240px] overflow-hidden rounded-2xl border border-white/15 bg-[#222436]">
-              {!heroImgFailed ? (
-                <img
-                  src={HERO_FLEET_IMAGE}
-                  alt="Modern compact SUV parked at a Metro Manila business district mobility hub at dusk"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgFailed(true)}
-                  className="h-full w-full object-cover lg:min-h-[320px]"
-                />
-              ) : (
-                <div className="flex h-full min-h-[260px] flex-col items-center justify-center bg-gradient-to-br from-[#272A3F] to-[#1A1C2B] p-6 text-center">
-                  <CarFront className="h-10 w-10 text-[#C4B5FD]" />
-                  <p className="font-display mt-3 text-base font-bold text-white">
-                    VeloRent Metro Manila
-                  </p>
-                  <p className="mt-1 text-xs text-[#C5C9DC]">
-                    Makati CBD · BGC · Quezon City · NAIA · Ortigas
-                  </p>
-                </div>
-              )}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#171923]/85 via-[#171923]/20 to-transparent"
-              />
-              <div className="absolute inset-x-0 bottom-0 p-5">
-                <p className="text-xs font-semibold text-[#C4B5FD]">
-                  Makati · BGC · QC · Pasay NAIA · Ortigas
-                </p>
-                <p className="mt-1 text-sm font-medium text-white">
-                  Transparent ₱ daily rates with zero double-bookings
-                </p>
               </div>
             </div>
           </div>
@@ -1198,50 +1159,32 @@ export function HomePage({
 
         {/* LAUNCH SUPPORT & TRUST BANNER */}
         <section className="mt-20">
-          <div className="grid grid-cols-1 overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white md:grid-cols-[1.2fr_0.8fr] md:items-stretch">
-            <div className="flex flex-col justify-center p-7 sm:p-9">
+          <div className="flex flex-col justify-between gap-6 rounded-2xl border border-[#E2E5EC] bg-white p-7 sm:p-9 lg:flex-row lg:items-center">
+            <div className="max-w-2xl">
               <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">
                 Metro Manila renter &amp; privacy support
               </p>
               <h2 className="font-display mt-1.5 text-2xl font-bold tracking-tight text-[#1C1F26]">
                 Need help with verification, pickup, or a booking?
               </h2>
-              <p className="mt-2.5 text-sm leading-relaxed text-[#5B606B]">
+              <p className="mt-2 text-sm leading-relaxed text-[#5B606B]">
                 Our pilot operations team and Data Protection Officer assist renters daily from 8:00 AM to 8:00 PM PHT across Makati, BGC, Quezon City, Pasay NAIA, and Ortigas.
               </p>
-              <div className="mt-5 flex flex-wrap items-center gap-3">
-                <a
-                  href="mailto:support@velorent.ph"
-                  className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0"
-                >
-                  <Mail className="h-4 w-4" />
-                  <span>support@velorent.ph</span>
-                </a>
-                <a
-                  href="mailto:dpo@velorent.ph"
-                  className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-4 text-sm font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:text-[#6B47E9] whitespace-nowrap shrink-0"
-                >
-                  DPO: dpo@velorent.ph
-                </a>
-              </div>
             </div>
-
-            <div className="relative min-h-[200px] bg-[#1C1D2E]">
-              {!supportImgFailed ? (
-                <img
-                  src={SUPPORT_SHOWCASE_IMAGE}
-                  alt="Verified VeloRent sedan and crossover parked at a Metro Manila pickup hub"
-                  referrerPolicy="no-referrer"
-                  onError={() => setSupportImgFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              ) : (
-                <div className="flex h-full min-h-[200px] items-center justify-center bg-gradient-to-br from-[#272A3F] to-[#171923] p-6 text-center text-white">
-                  <p className="font-display text-sm font-bold">
-                    VeloRent Metro Manila Pilot Support
-                  </p>
-                </div>
-              )}
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <a
+                href="mailto:support@velorent.ph"
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0"
+              >
+                <Mail className="h-4 w-4" />
+                <span>support@velorent.ph</span>
+              </a>
+              <a
+                href="mailto:dpo@velorent.ph"
+                className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-4 text-sm font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:text-[#6B47E9] whitespace-nowrap shrink-0"
+              >
+                DPO: dpo@velorent.ph
+              </a>
             </div>
           </div>
         </section>

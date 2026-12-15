@@ -2,7 +2,7 @@ import { adminUpdateCustomer, deleteUserAccount } from '../server/velorentServic
 import {
   getQueryParam,
   parseJsonBody,
-  requireAuthenticatedUser,
+  requireAuthorizedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -10,7 +10,9 @@ import {
 
 export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise<void> {
   try {
-    const { user } = await requireAuthenticatedUser(req, true);
+    const { user } = await requireAuthorizedUser(req, {
+      allowedRoles: req.method === 'DELETE' ? ['super_admin'] : ['staff'],
+    });
 
     if (req.method === 'PATCH') {
       const body = parseJsonBody(req);

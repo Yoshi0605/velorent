@@ -23,6 +23,7 @@ import { PolicyModal, PolicyTab } from '../components/PolicyModal';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { compressImageFile } from '../utils/compressImage';
 import {
+  focusFieldById,
   validatePasswordChange,
   validatePhoneNumber,
 } from '../utils/rentalHelpers';
@@ -99,12 +100,14 @@ export function ProfilePage({
   const [policyOpen, setPolicyOpen] = useState(false);
   const [policyTab, setPolicyTab] = useState<PolicyTab>('rental');
   const [formError, setFormError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
 
   const [curPw, setCurPw] = useState('');
   const [newPw, setNewPw] = useState('');
   const [confPw, setConfPw] = useState('');
   const [pwMsg, setPwMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pwFieldErr, setPwFieldErr] = useState<'cur' | 'new' | 'conf' | ''>('');
 
   const [emailVerifyCode, setEmailVerifyCode] = useState('');
   const [emailVerifyHint, setEmailVerifyHint] = useState('');
@@ -270,25 +273,45 @@ export function ProfilePage({
   const needsOnboarding =
     user.role === 'customer' && (setupMode || !user.phone || !user.license || !user.privacyConsentAt);
 
+  const clearFieldErr = (key: string) => {
+    setFieldErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev));
+    if (formError) setFormError('');
+  };
+
+  const PROFILE_FIELDS: Array<{ key: string; id: string }> = [
+    { key: 'first', id: 'p-first' },
+    { key: 'last', id: 'p-last' },
+    { key: 'phone', id: 'p-phone' },
+    { key: 'license', id: 'p-lic' },
+    { key: 'consent', id: 'prof-agree' },
+  ];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
-    if (!first.trim() || !last.trim() || !phone.trim() || !license.trim()) {
-      setFormError("Please complete your name, contact number, and LTO driver's license number.");
-      return;
-    }
-    const phoneErr = validatePhoneNumber(phone);
-    if (phoneErr) {
-      setFormError(phoneErr);
-      return;
-    }
-    if (!consentAgreed) {
-      setFormError('Please review and accept the VeloRent Rental Policies and Data Privacy Notice (RA 10173).');
+    const lic = license.trim().toUpperCase();
+    const nextErr: Record<string, string> = {
+      first: first.trim() ? '' : 'First name is required.',
+      last: last.trim() ? '' : 'Last name is required.',
+      phone: validatePhoneNumber(phone) || '',
+      license: /^[A-Z0-9-]{6,20}$/.test(lic)
+        ? ''
+        : "Enter a valid LTO driver's license number (e.g. N01-23-000123).",
+      consent: consentAgreed
+        ? ''
+        : 'Please review and accept the VeloRent Rental Policies and Data Privacy Notice (RA 10173).',
+    };
+
+    setFieldErrors(nextErr);
+    const firstInvalid = PROFILE_FIELDS.find(({ key }) => Boolean(nextErr[key]));
+    if (firstInvalid) {
+      setFormError(nextErr[firstInvalid.key]);
+      focusFieldById(firstInvalid.id);
       return;
     }
 
     const licenseChanged =
-      license.trim().toUpperCase() !== user.license ||
+      lic !== user.license ||
       licenseFileName !== (user.licenseFileName || '') ||
       Boolean(licenseDataUrl) ||
       Boolean(govIdDataUrl) ||
@@ -299,7 +322,7 @@ export function ProfilePage({
         first: first.trim(),
         last: last.trim(),
         phone: phone.trim(),
-        license: license.trim().toUpperCase(),
+        license: lic,
         licenseExpiry: licenseExpiry || undefined,
         licenseFileName: licenseFileName || undefined,
         licenseDataUrl,
@@ -321,32 +344,59 @@ export function ProfilePage({
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Unable to save profile changes.');
+      const msg = err instanceof Error ? err.message : 'Unable to save profile changes.';
+      setFormError(msg);
+      if (/license/i.test(msg)) {
+        setFieldErrors((prev) => ({ ...prev, license: msg }));
+        focusFieldById('p-lic');
+      } else if (/contact|phone|digit|\+63/i.test(msg)) {
+        setFieldErrors((prev) => ({ ...prev, phone: msg }));
+        focusFieldById('p-phone');
+      }
     }
   };
 
   const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setPwFieldErr('');
     const pwErr = validatePasswordChange(curPw, newPw, confPw);
     if (pwErr) {
       setPwMsg({ ok: false, text: pwErr });
+      if (/current/i.test(pwErr)) {
+        setPwFieldErr('cur');
+        focusFieldById('p-cur-pw');
+      } else if (/match/i.test(pwErr)) {
+        setPwFieldErr('conf');
+        focusFieldById('p-conf-pw');
+      } else {
+        setPwFieldErr('new');
+        focusFieldById('p-new-pw');
+      }
       return;
     }
     try {
       const ok = await onChangePassword(curPw, newPw);
       if (!ok) {
         setPwMsg({ ok: false, text: 'Current password is incorrect.' });
+        setPwFieldErr('cur');
+        focusFieldById('p-cur-pw');
         return;
       }
       setCurPw('');
       setNewPw('');
       setConfPw('');
+      setPwFieldErr('');
       setPwMsg({ ok: true, text: 'Password updated and synced.' });
     } catch (err) {
-      setPwMsg({
-        ok: false,
-        text: err instanceof Error ? err.message : 'Unable to change password.',
-      });
+      const msg = err instanceof Error ? err.message : 'Unable to change password.';
+      setPwMsg({ ok: false, text: msg });
+      if (/current|incorrect/i.test(msg)) {
+        setPwFieldErr('cur');
+        focusFieldById('p-cur-pw');
+      } else {
+        setPwFieldErr('new');
+        focusFieldById('p-new-pw');
+      }
     }
   };
 
@@ -514,6 +564,7 @@ export function ProfilePage({
 
             <form
               onSubmit={handleSubmit}
+              noValidate
               className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
             >
               <h2 className="font-display text-lg font-bold text-[#1C1F26]">
@@ -522,26 +573,50 @@ export function ProfilePage({
 
               <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  <label htmlFor="p-first" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     First name
                   </label>
                   <input
+                    id="p-first"
                     required
                     value={first}
-                    onChange={(e) => setFirst(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                    aria-invalid={Boolean(fieldErrors.first) || undefined}
+                    onChange={(e) => {
+                      setFirst(e.target.value);
+                      clearFieldErr('first');
+                    }}
+                    className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                      fieldErrors.first
+                        ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                        : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                    }`}
                   />
+                  {fieldErrors.first && (
+                    <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.first}</p>
+                  )}
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  <label htmlFor="p-last" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Last name
                   </label>
                   <input
+                    id="p-last"
                     required
                     value={last}
-                    onChange={(e) => setLast(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                    aria-invalid={Boolean(fieldErrors.last) || undefined}
+                    onChange={(e) => {
+                      setLast(e.target.value);
+                      clearFieldErr('last');
+                    }}
+                    className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                      fieldErrors.last
+                        ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                        : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                    }`}
                   />
+                  {fieldErrors.last && (
+                    <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.last}</p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
@@ -554,16 +629,28 @@ export function ProfilePage({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                  <label htmlFor="p-phone" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                     Contact number
                   </label>
                   <input
+                    id="p-phone"
                     required
                     placeholder="0917 555 0123"
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                    aria-invalid={Boolean(fieldErrors.phone) || undefined}
+                    onChange={(e) => {
+                      setPhone(e.target.value);
+                      clearFieldErr('phone');
+                    }}
+                    className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                      fieldErrors.phone
+                        ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                        : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                    }`}
                   />
+                  {fieldErrors.phone && (
+                    <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.phone}</p>
+                  )}
                 </div>
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
@@ -619,16 +706,28 @@ export function ProfilePage({
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
-                    <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
+                    <label htmlFor="p-lic" className="mb-1 block text-xs font-semibold text-[#5B606B]">
                       Driver&apos;s license number
                     </label>
                     <input
+                      id="p-lic"
                       required
                       placeholder="N01-23-000123"
                       value={license}
-                      onChange={(e) => setLicense(e.target.value)}
-                      className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                      aria-invalid={Boolean(fieldErrors.license) || undefined}
+                      onChange={(e) => {
+                        setLicense(e.target.value);
+                        clearFieldErr('license');
+                      }}
+                      className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                        fieldErrors.license
+                          ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                          : 'border-[#D5D8DE] bg-white'
+                      }`}
                     />
+                    {fieldErrors.license && (
+                      <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.license}</p>
+                    )}
                   </div>
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#5B606B]">
@@ -763,8 +862,14 @@ export function ProfilePage({
                   id="prof-agree"
                   type="checkbox"
                   checked={consentAgreed}
-                  onChange={(e) => setConsentAgreed(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
+                  aria-invalid={Boolean(fieldErrors.consent) || undefined}
+                  onChange={(e) => {
+                    setConsentAgreed(e.target.checked);
+                    clearFieldErr('consent');
+                  }}
+                  className={`mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9] ${
+                    fieldErrors.consent ? 'ring-2 ring-[#B3261E]/60 rounded' : ''
+                  }`}
                 />
                 <span className="leading-relaxed">
                   <label htmlFor="prof-agree" className="cursor-pointer">
@@ -827,6 +932,7 @@ export function ProfilePage({
             {/* Change Password Card */}
             <form
               onSubmit={handlePasswordSubmit}
+              noValidate
               className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
             >
               <h2 className="font-display text-lg font-bold text-[#1C1F26]">
@@ -842,7 +948,12 @@ export function ProfilePage({
                     id="p-cur-pw"
                     value={curPw}
                     autoComplete="current-password"
-                    onChange={setCurPw}
+                    invalid={pwFieldErr === 'cur'}
+                    onChange={(val) => {
+                      setCurPw(val);
+                      if (pwFieldErr === 'cur') setPwFieldErr('');
+                      if (pwMsg && !pwMsg.ok) setPwMsg(null);
+                    }}
                   />
                 </div>
                 <div>
@@ -853,7 +964,12 @@ export function ProfilePage({
                     id="p-new-pw"
                     value={newPw}
                     autoComplete="new-password"
-                    onChange={setNewPw}
+                    invalid={pwFieldErr === 'new'}
+                    onChange={(val) => {
+                      setNewPw(val);
+                      if (pwFieldErr === 'new') setPwFieldErr('');
+                      if (pwMsg && !pwMsg.ok) setPwMsg(null);
+                    }}
                   />
                 </div>
                 <div>
@@ -864,7 +980,12 @@ export function ProfilePage({
                     id="p-conf-pw"
                     value={confPw}
                     autoComplete="new-password"
-                    onChange={setConfPw}
+                    invalid={pwFieldErr === 'conf'}
+                    onChange={(val) => {
+                      setConfPw(val);
+                      if (pwFieldErr === 'conf') setPwFieldErr('');
+                      if (pwMsg && !pwMsg.ok) setPwMsg(null);
+                    }}
                   />
                 </div>
               </div>

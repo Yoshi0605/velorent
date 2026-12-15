@@ -2,7 +2,9 @@ import type { HttpReqLike, HttpResLike } from './auth.ts';
 import { getDb } from './db.ts';
 import { resolveSessionUser } from './auth.ts';
 import { HttpError } from './velorentService.ts';
-import type { User } from '../src/types.ts';
+import { isAdminRole, PILOT_TENANT_ID, type User } from '../src/types.ts';
+
+export type AllowedRouteRole = 'renter' | 'staff' | 'super_admin';
 
 export interface UnifiedReq extends HttpReqLike {
   method?: string;
@@ -51,16 +53,46 @@ export function getQueryParam(req: UnifiedReq, key: string): string | undefined 
   return undefined;
 }
 
-export async function requireAuthenticatedUser(
+export function matchesAllowedRole(user: User, allowedRoles: AllowedRouteRole[]): boolean {
+  for (const allowed of allowedRoles) {
+    if (allowed === 'super_admin' && user.role === 'super_admin') return true;
+    if (allowed === 'staff' && isAdminRole(user.role)) return true;
+    if (allowed === 'renter' && user.role === 'customer') return true;
+  }
+  return false;
+}
+
+export async function requireAuthorizedUser(
   req: UnifiedReq,
-  requireCsrfCheck = true,
+  options: {
+    allowedRoles?: AllowedRouteRole[];
+    requireCsrfCheck?: boolean;
+    allowBanned?: boolean;
+  } = {},
 ): Promise<{ user: User; token: string }> {
+  const { allowedRoles, requireCsrfCheck = true, allowBanned = false } = options;
   const db = await getDb();
   const session = await resolveSessionUser(db, req, requireCsrfCheck);
   if (!session) {
     throw new HttpError(401, 'Authentication required. Please log in to continue.');
   }
+  if (session.user.tenantId && session.user.tenantId !== PILOT_TENANT_ID) {
+    throw new HttpError(403, 'Tenant scope mismatch for this account.');
+  }
+  if (!allowBanned && session.user.banned) {
+    throw new HttpError(403, 'Your account is currently restricted. Please contact support.');
+  }
+  if (allowedRoles && allowedRoles.length > 0 && !matchesAllowedRole(session.user, allowedRoles)) {
+    throw new HttpError(403, 'You do not have permission to access this endpoint.');
+  }
   return { user: session.user, token: session.token };
+}
+
+export async function requireAuthenticatedUser(
+  req: UnifiedReq,
+  requireCsrfCheck = true,
+): Promise<{ user: User; token: string }> {
+  return requireAuthorizedUser(req, { requireCsrfCheck });
 }
 
 export async function getOptionalSessionUser(
@@ -70,6 +102,9 @@ export async function getOptionalSessionUser(
   const db = await getDb();
   const session = await resolveSessionUser(db, req, requireCsrfCheck);
   if (!session) return null;
+  if (session.user.tenantId && session.user.tenantId !== PILOT_TENANT_ID) {
+    return null;
+  }
   return { user: session.user, token: session.token };
 }
 
@@ -83,25 +118,25 @@ export function sendErrorResponse(res: UnifiedRes, err: unknown): void {
   if (code === 'DB_NOT_CONFIGURED') {
     res.status(503).json({
       error:
-        'Database is not configured on this server. Add TIDB_HOST, TIDB_PORT, TIDB_USER, TIDB_PASSWORD, and TIDB_DATABASE (or TIDB_URL) in Vercel Environment Variables.',
+        'Database is not configured on this server. Set DATABASE_URL (PostgreSQL) or TIDB_* variables in your environment.',
     });
     return;
   }
-  if (code === 'ER_ACCESS_DENIED_ERROR') {
+  if (code === 'ER_ACCESS_DENIED_ERROR' || code === '28P01') {
     res.status(500).json({
-      error: 'Database authentication failed. Check TIDB_USER and TIDB_PASSWORD in your environment variables.',
+      error: 'Database authentication failed. Check your database credentials in environment variables.',
     });
     return;
   }
   if (code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'ETIMEDOUT' || code === 'PROTOCOL_CONNECTION_LOST') {
     res.status(503).json({
-      error: 'Unable to reach the TiDB Cloud database host. Verify TIDB_HOST, TIDB_PORT, and cluster status.',
+      error: 'Unable to reach the configured database host. Verify host, port, and cluster status.',
     });
     return;
   }
-  if (code === 'ER_BAD_DB_ERROR') {
+  if (code === 'ER_BAD_DB_ERROR' || code === '3D000') {
     res.status(500).json({
-      error: 'The configured TiDB database name was not found. Check TIDB_DATABASE in your environment variables.',
+      error: 'The configured database name was not found. Check your database environment variables.',
     });
     return;
   }

@@ -3,6 +3,7 @@ import { isAdminRole, User } from '../types';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { PasswordInput } from '../components/PasswordInput';
+import { focusFieldById } from '../utils/rentalHelpers';
 
 interface LoginPageProps {
   user: User | null;
@@ -41,6 +42,8 @@ export function LoginPage({
   const [resetSuccess, setResetSuccess] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
 
+  const [resetFieldErr, setResetFieldErr] = useState<'email' | 'code' | 'pw' | ''>('');
+
   const routeAfterAuth = (logged: User) => {
     if (isAdminRole(logged.role)) {
       onNavigate('/admin');
@@ -56,20 +59,34 @@ export function LoginPage({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const em = email.trim();
-    setEmailErr(em ? '' : 'Email is required.');
-    setPwErr(password ? '' : 'Password is required.');
-    if (!em || !password) return;
+    const nextEmailErr = em ? '' : 'Please enter your email address.';
+    const nextPwErr = password ? '' : 'Please enter your password.';
+    setEmailErr(nextEmailErr);
+    setPwErr(nextPwErr);
+
+    if (nextEmailErr) {
+      focusFieldById('lem');
+      return;
+    }
+    if (nextPwErr) {
+      focusFieldById('lpw');
+      return;
+    }
 
     setLoginBusy(true);
     try {
       const logged = await onLogin(em, password, rememberMe);
       routeAfterAuth(logged);
     } catch (err) {
-      setPwErr(
-        err instanceof Error && err.message
-          ? err.message
-          : 'Incorrect email or password.',
-      );
+      const msg =
+        err instanceof Error && err.message ? err.message : 'Incorrect email or password.';
+      if (/email|account|not found|suspend|ban/i.test(msg) && !/password/i.test(msg)) {
+        setEmailErr(msg);
+        focusFieldById('lem');
+      } else {
+        setPwErr(msg);
+        focusFieldById('lpw');
+      }
     } finally {
       setLoginBusy(false);
     }
@@ -80,17 +97,23 @@ export function LoginPage({
     const targetEmail = (resetEmail || email).trim();
     if (!targetEmail) {
       setResetErr('Enter your registered email address first.');
+      setResetFieldErr('email');
+      focusFieldById('l-reset-email');
       return;
     }
     setResetErr('');
+    setResetFieldErr('');
     setResetSuccess('');
     setResetBusy(true);
     try {
       const res = await onRequestPasswordReset(targetEmail);
       setResetEmail(targetEmail);
       setResetSentMsg(res.message);
+      focusFieldById('l-reset-code');
     } catch (err) {
       setResetErr(err instanceof Error ? err.message : 'Unable to send reset code.');
+      setResetFieldErr('email');
+      focusFieldById('l-reset-email');
     } finally {
       setResetBusy(false);
     }
@@ -100,9 +123,24 @@ export function LoginPage({
     e.preventDefault();
     if (!onConfirmPasswordReset) return;
     setResetErr('');
+    setResetFieldErr('');
     setResetSuccess('');
-    if (!resetEmail.trim() || !resetCode.trim() || resetNewPw.length < 8) {
-      setResetErr('Enter your email, reset code, and a new password (min 8 chars).');
+    if (!resetEmail.trim()) {
+      setResetErr('Enter your registered email address.');
+      setResetFieldErr('email');
+      focusFieldById('l-reset-email');
+      return;
+    }
+    if (!resetCode.trim()) {
+      setResetErr('Enter the reset code sent to your email.');
+      setResetFieldErr('code');
+      focusFieldById('l-reset-code');
+      return;
+    }
+    if (resetNewPw.length < 8) {
+      setResetErr('New password must be at least 8 characters.');
+      setResetFieldErr('pw');
+      focusFieldById('l-reset-pw');
       return;
     }
     setResetBusy(true);
@@ -117,7 +155,18 @@ export function LoginPage({
       setResetCode('');
       setResetNewPw('');
     } catch (err) {
-      setResetErr(err instanceof Error ? err.message : 'Unable to verify reset code.');
+      const msg = err instanceof Error ? err.message : 'Unable to verify reset code.';
+      setResetErr(msg);
+      if (/email/i.test(msg)) {
+        setResetFieldErr('email');
+        focusFieldById('l-reset-email');
+      } else if (/password/i.test(msg)) {
+        setResetFieldErr('pw');
+        focusFieldById('l-reset-pw');
+      } else {
+        setResetFieldErr('code');
+        focusFieldById('l-reset-code');
+      }
     } finally {
       setResetBusy(false);
     }
@@ -144,13 +193,23 @@ export function LoginPage({
                 id="lem"
                 type="email"
                 value={email}
+                aria-invalid={Boolean(emailErr) || undefined}
+                aria-describedby={emailErr ? 'lem-err' : undefined}
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setEmailErr('');
                 }}
-                className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                  emailErr
+                    ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                    : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                }`}
               />
-              {emailErr && <p className="mt-1 text-xs text-[#B3261E]">{emailErr}</p>}
+              {emailErr && (
+                <p id="lem-err" className="mt-1 text-xs text-[#B3261E]">
+                  {emailErr}
+                </p>
+              )}
             </div>
 
             <div>
@@ -161,12 +220,18 @@ export function LoginPage({
                 id="lpw"
                 value={password}
                 autoComplete="current-password"
+                invalid={Boolean(pwErr)}
+                ariaDescribedBy={pwErr ? 'lpw-err' : undefined}
                 onChange={(val) => {
                   setPassword(val);
                   setPwErr('');
                 }}
               />
-              {pwErr && <p className="mt-1 text-xs text-[#B3261E]">{pwErr}</p>}
+              {pwErr && (
+                <p id="lpw-err" className="mt-1 text-xs text-[#B3261E]">
+                  {pwErr}
+                </p>
+              )}
             </div>
 
             <div className="flex items-center justify-between text-xs text-[#4A4F5A]">
@@ -214,11 +279,19 @@ export function LoginPage({
               <p className="text-xs font-bold text-[#1C1F26]">Reset account password</p>
               <div className="flex gap-2">
                 <input
+                  id="l-reset-email"
                   type="email"
                   placeholder="Account email"
                   value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  className="h-9 flex-1 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                  aria-invalid={resetFieldErr === 'email' || undefined}
+                  onChange={(e) => {
+                    setResetEmail(e.target.value);
+                    if (resetErr) setResetErr('');
+                    if (resetFieldErr === 'email') setResetFieldErr('');
+                  }}
+                  className={`h-9 flex-1 rounded-lg border bg-white px-3 text-xs ${
+                    resetFieldErr === 'email' ? 'border-[#B3261E] bg-[#FEF2F2]/40' : 'border-[#D5D8DE]'
+                  }`}
                 />
                 <button
                   type="button"
@@ -236,18 +309,34 @@ export function LoginPage({
               )}
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
+                  id="l-reset-code"
                   type="text"
                   placeholder="Reset code"
                   value={resetCode}
-                  onChange={(e) => setResetCode(e.target.value)}
-                  className="font-mono-num h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                  aria-invalid={resetFieldErr === 'code' || undefined}
+                  onChange={(e) => {
+                    setResetCode(e.target.value);
+                    if (resetErr) setResetErr('');
+                    if (resetFieldErr === 'code') setResetFieldErr('');
+                  }}
+                  className={`font-mono-num h-9 rounded-lg border bg-white px-3 text-xs ${
+                    resetFieldErr === 'code' ? 'border-[#B3261E] bg-[#FEF2F2]/40' : 'border-[#D5D8DE]'
+                  }`}
                 />
                 <input
+                  id="l-reset-pw"
                   type="password"
                   placeholder="New password (min 8)"
                   value={resetNewPw}
-                  onChange={(e) => setResetNewPw(e.target.value)}
-                  className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                  aria-invalid={resetFieldErr === 'pw' || undefined}
+                  onChange={(e) => {
+                    setResetNewPw(e.target.value);
+                    if (resetErr) setResetErr('');
+                    if (resetFieldErr === 'pw') setResetFieldErr('');
+                  }}
+                  className={`h-9 rounded-lg border bg-white px-3 text-xs ${
+                    resetFieldErr === 'pw' ? 'border-[#B3261E] bg-[#FEF2F2]/40' : 'border-[#D5D8DE]'
+                  }`}
                 />
               </div>
               {resetErr && <p className="text-xs text-[#B3261E]">{resetErr}</p>}

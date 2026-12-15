@@ -515,6 +515,8 @@ export function AdminDashboardPage({
         setCustFilter('All');
         setCustSearch('');
         setSelectedCustId(initialRecordId);
+        const matchedCust = users.find((u) => u.id === initialRecordId);
+        setVerificationNotesDraft(matchedCust?.verificationNotes || '');
         setDetailModal({ kind: 'customer', id: initialRecordId });
       }
     }
@@ -1522,6 +1524,11 @@ export function AdminDashboardPage({
                 <p className="mt-0.5 leading-relaxed text-[#78350F]">
                   Current LTO status: <strong>{user.licenseStatus || 'Not uploaded'}</strong>. You can view your dashboard and update your LTO license credentials, while adding cars, editing listings, and approving bookings or payments stay locked until the Super Admin verifies your license.
                 </p>
+                {user.verificationNotes && (
+                  <p className="mt-1 font-semibold text-[#92400E]">
+                    Reviewer note: {user.verificationNotes}
+                  </p>
+                )}
               </div>
             </div>
             {activeTab !== 'account' && (
@@ -4465,7 +4472,7 @@ export function AdminDashboardPage({
                         className="sr-only"
                       />
                     </label>
-                    {admLicenseDataUrl && (
+                    {admLicenseDataUrl ? (
                       <div className="mt-2 rounded-lg border border-[#ECEDF2] bg-[#F8F9FB] p-2 text-center">
                         <img
                           src={admLicenseDataUrl}
@@ -4473,6 +4480,15 @@ export function AdminDashboardPage({
                           className="mx-auto max-h-36 rounded object-contain"
                         />
                       </div>
+                    ) : user.hasLicenseDoc ? (
+                      <p className="mt-2 text-[11px] font-semibold text-[#1E6B34]">
+                        Encrypted LTO license scan on file ({user.licenseFileName || 'saved'}). Upload a new photo above only if you want to replace it.
+                      </p>
+                    ) : null}
+                    {user.verificationNotes && (
+                      <p className="mt-2 rounded-lg border border-[#F3D8A8] bg-[#FFFBEB] px-3 py-2 text-xs text-[#78350F]">
+                        <strong>Super Admin note:</strong> {user.verificationNotes}
+                      </p>
                     )}
                   </div>
                 </>

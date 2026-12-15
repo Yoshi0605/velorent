@@ -1,7 +1,7 @@
 import { submitVehicleInspection } from '../server/velorentService.ts';
 import {
   parseJsonBody,
-  requireAuthenticatedUser,
+  requireAuthorizedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -13,7 +13,7 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
     return;
   }
   try {
-    const { user } = await requireAuthenticatedUser(req, true);
+    const { user } = await requireAuthorizedUser(req, { allowedRoles: ['staff'] });
     const body = parseJsonBody(req);
     const result = await submitVehicleInspection(user, body);
     res.status(201).json(result);

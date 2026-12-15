@@ -33,16 +33,46 @@ export function NotificationPopup({
     return () => window.clearTimeout(timer);
   }, [notification, paused, onDismiss]);
 
-  const badgeStyle = (kind: AppNotification['kind']) => {
-    if (kind === 'approved' || kind === 'license') {
+  const badgeStyle = (notif: AppNotification) => {
+    if (notif.kind === 'license') {
+      const lower = notif.title.toLowerCase();
+      if (lower.includes('rejected') || lower.includes('resubmission')) {
+        return {
+          border: 'border-[#F2C6C2]',
+          label: 'Action needed',
+          accent: 'text-[#B3261E]',
+          Icon: XCircle,
+        };
+      }
+      if (
+        lower.includes('pending') ||
+        lower.includes('registered') ||
+        lower.includes('updated') ||
+        lower.includes('awaiting')
+      ) {
+        return {
+          border: 'border-[#F3D8A8]',
+          label: 'Verification review',
+          accent: 'text-[#B45309]',
+          Icon: ShieldCheck,
+        };
+      }
+      return {
+        border: 'border-[#BBE5C8]',
+        label: 'Verification approved',
+        accent: 'text-[#1E6B34]',
+        Icon: ShieldCheck,
+      };
+    }
+    if (notif.kind === 'approved') {
       return {
         border: 'border-[#BBE5C8]',
         label: 'Status approved',
         accent: 'text-[#1E6B34]',
-        Icon: kind === 'license' ? ShieldCheck : CheckCircle2,
+        Icon: CheckCircle2,
       };
     }
-    if (kind === 'rejected') {
+    if (notif.kind === 'rejected') {
       return {
         border: 'border-[#F2C6C2]',
         label: 'Action needed',
@@ -50,7 +80,7 @@ export function NotificationPopup({
         Icon: XCircle,
       };
     }
-    if (kind === 'refunded') {
+    if (notif.kind === 'refunded') {
       return {
         border: 'border-[#D8CEF9]',
         label: 'Refund issued',
@@ -58,7 +88,7 @@ export function NotificationPopup({
         Icon: RotateCcw,
       };
     }
-    if (kind === 'payment') {
+    if (notif.kind === 'payment') {
       return {
         border: 'border-[#D8CEF9]',
         label: 'Payment update',
@@ -81,7 +111,7 @@ export function NotificationPopup({
     >
       <AnimatePresence>
         {notification && (() => {
-          const meta = badgeStyle(notification.kind);
+          const meta = badgeStyle(notification);
           const Icon = meta.Icon;
           return (
             <motion.div

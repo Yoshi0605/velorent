@@ -14,6 +14,8 @@ delete process.env.PAYMONGO_SECRET_KEY;
 
 const service = await import('../server/velorentService.ts');
 const vault = await import('../server/docVault.ts');
+const dbModule = await import('../server/db.ts');
+const rentalHelpers = await import('../src/utils/rentalHelpers.ts');
 
 const TINY_PNG_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
@@ -297,6 +299,21 @@ test('Pilot MVP end-to-end rules: pricing, overlap, RBAC, webhooks, vault, inspe
   });
   assert.equal(renterA.licenseStatus, 'Verified');
 
+  const renterAPostVerifyBoot = await service.getBootstrapState(renterA);
+  assert.ok(
+    renterAPostVerifyBoot.notifications.some(
+      (n) => n.kind === 'license' && n.title === 'Driver verification approved',
+    ),
+    'Verified renter must receive their verification approval notification',
+  );
+  const superAdminBootAfterVerify = await service.getBootstrapState(superAdmin);
+  assert.ok(
+    !superAdminBootAfterVerify.notifications.some(
+      (n) => n.recipientUserId !== superAdmin.id && n.recipientUserId !== null,
+    ),
+    'Super Admin must not receive personal notifications addressed to other users',
+  );
+
   await assert.rejects(
     () =>
       service.submitVehicleInspection(owner, {
@@ -474,5 +491,134 @@ test('Netlify Function bridge routes /api/* endpoints, parses queries, preserves
     headers: {},
   });
   assert.equal(notFoundRes.statusCode, 404);
+});
+
+test('Task 1 hardening: migrations, bcrypt hashing, DB overlap trigger, pricing source of truth, rate limit & role middleware', async () => {
+  const netlifyApi = await import('../netlify/functions/api.ts');
+  const db = await dbModule.getDb();
+
+  // 1. Tracked schema migrations exist
+  const migrations = await dbModule.getAppliedMigrations();
+  const versions = migrations.map((m) => m.version);
+  assert.ok(versions.includes('001_initial_schema'));
+  assert.ok(versions.includes('002_tenant_and_additive_columns'));
+  assert.ok(versions.includes('003_booking_overlap_guard'));
+  assert.ok(versions.includes('004_tenant_indexes'));
+
+  // 2. Passwords hashed with bcrypt ($2a$/$2b$)
+  const dealerRow = await db.queryOne<{ password_hash: string; tenant_id: string }>(
+    'SELECT password_hash, tenant_id FROM users WHERE LOWER(email) = ?',
+    ['dealer.pilot@gmail.com'],
+  );
+  assert.ok(dealerRow?.password_hash.startsWith('$2'), 'Password hash must use bcrypt');
+  assert.equal(dealerRow?.tenant_id, service.PILOT_TENANT_ID);
+
+  // 3. Single pricing source of truth (rentalHelpers.calculateRentalPrice)
+  const expected = rentalHelpers.calculateRentalPrice({
+    start: futureDateISO(60),
+    end: futureDateISO(62),
+    rate: 2200,
+    driverRate: 800,
+    withDriverAvailable: true,
+    withDriver: true,
+  });
+  assert.equal(expected.days, 3);
+  assert.equal(expected.total, 9000);
+
+  // 4. Create a fresh renter to test route role middleware and DB overlap guard
+  const renterSignup = await service.signupUser({
+    first: 'Hardening',
+    last: 'Renter',
+    email: 'hardening.renter@gmail.com',
+    phone: '09175550199',
+    license: 'N09-24-777888',
+    licenseFileName: 'lic.png',
+    licenseDataUrl: TINY_PNG_DATA_URL,
+    password: 'Password123!',
+    role: 'customer',
+    privacyConsentAccepted: true,
+  });
+  assert.equal(renterSignup.user.pilotRole, 'renter');
+
+  // Renter must receive 403 on staff/super_admin API routes
+  const staffRoutes = [
+    { method: 'POST', path: '/api/vehicles', body: { brand: 'Honda' } },
+    { method: 'PATCH', path: '/api/customers', body: { action: 'verify_license', userId: 1, status: 'Verified' } },
+    { method: 'POST', path: '/api/admin-reset', body: { scope: 'bookings' } },
+    { method: 'POST', path: '/api/inspections', body: { reservationId: 1 } },
+  ];
+  for (const r of staffRoutes) {
+    const resp = await netlifyApi.handler({
+      httpMethod: r.method,
+      path: r.path,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${renterSignup.token}`,
+      },
+      body: JSON.stringify(r.body),
+    });
+    assert.equal(resp.statusCode, 403, `Renter must get 403 on ${r.method} ${r.path}`);
+  }
+
+  // 5. DB-level overlap guard blocks conflicting active booking even at raw SQL layer
+  const vehRow = await db.queryOne<{ id: number }>(
+    'SELECT id FROM vehicles WHERE tenant_id = ? LIMIT 1',
+    [service.PILOT_TENANT_ID],
+  );
+  assert.ok(vehRow?.id);
+  await service.createReservation(renterSignup.user, {
+    vehicleId: vehRow!.id,
+    start: futureDateISO(70),
+    end: futureDateISO(72),
+    pickupHub: 'Makati CBD Hub',
+    withDriver: false,
+    note: 'DB trigger test',
+  });
+
+  await assert.rejects(
+    () =>
+      db.execute(
+        `INSERT INTO reservations (tenant_id, user_id, vehicle_id, start_date, end_date, pickup_hub, with_driver, driver_fee_total, status, total, note, created_at)
+         VALUES (?, ?, ?, ?, ?, 'Makati CBD Hub', 0, 0, 'Pending', 1000, 'raw conflict', ?)`,
+        [
+          service.PILOT_TENANT_ID,
+          renterSignup.user.id,
+          vehRow!.id,
+          futureDateISO(71),
+          futureDateISO(73),
+          futureDateISO(0),
+        ],
+      ),
+    (err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err || '');
+      return msg.includes('VEHICLE_DATE_CONFLICT') || (err as { code?: string })?.code === '23P01';
+    },
+  );
+
+  // 6. Login rate limiting returns 429 after 5 failed attempts
+  for (let i = 0; i < 5; i += 1) {
+    const failRes = await netlifyApi.handler({
+      httpMethod: 'POST',
+      path: '/api/auth',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.55' },
+      body: JSON.stringify({
+        action: 'login',
+        email: 'hardening.renter@gmail.com',
+        password: 'WrongPassword!',
+      }),
+    });
+    assert.equal(failRes.statusCode, 401);
+  }
+  const throttledRes = await netlifyApi.handler({
+    httpMethod: 'POST',
+    path: '/api/auth',
+    headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.55' },
+    body: JSON.stringify({
+      action: 'login',
+      email: 'hardening.renter@gmail.com',
+      password: 'Password123!',
+    }),
+  });
+  assert.equal(throttledRes.statusCode, 429, '6th attempt from blocked IP/email bucket must return 429');
 });
 

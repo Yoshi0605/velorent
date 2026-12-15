@@ -1,7 +1,7 @@
 import { markNotificationRead } from '../server/velorentService.ts';
 import {
   parseJsonBody,
-  requireAuthenticatedUser,
+  requireAuthorizedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -14,7 +14,9 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
   }
 
   try {
-    const { user } = await requireAuthenticatedUser(req, true);
+    const { user } = await requireAuthorizedUser(req, {
+      allowedRoles: ['renter', 'staff'],
+    });
     const body = parseJsonBody(req);
     const id = typeof body.id === 'string' ? body.id : undefined;
     const markAll = Boolean(body.markAll);

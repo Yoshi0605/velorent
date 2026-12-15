@@ -343,7 +343,7 @@ export default function App() {
         {actionError && (
           <div
             role="alert"
-            className="no-print fixed bottom-4 left-4 z-[90] flex max-w-md items-center gap-3 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] shadow-lg"
+            className="no-print fixed top-4 left-1/2 z-[90] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] shadow-lg"
           >
             <span className="flex-1">{actionError}</span>
             <button

@@ -19,7 +19,7 @@ interface NotificationBellProps {
   align?: 'left' | 'right';
 }
 
-function KindIcon({ kind }: { kind: NotificationKind }) {
+function KindIcon({ kind, title }: { kind: NotificationKind; title?: string }) {
   switch (kind) {
     case 'approved':
       return <CheckCircle2 className="h-4 w-4 text-[#1E6B34]" />;
@@ -31,8 +31,21 @@ function KindIcon({ kind }: { kind: NotificationKind }) {
       return <CreditCard className="h-4 w-4 text-[#6B47E9]" />;
     case 'booking':
       return <CalendarClock className="h-4 w-4 text-[#B45309]" />;
-    case 'license':
+    case 'license': {
+      const lower = (title || '').toLowerCase();
+      if (lower.includes('rejected') || lower.includes('resubmission')) {
+        return <XCircle className="h-4 w-4 text-[#B3261E]" />;
+      }
+      if (
+        lower.includes('pending') ||
+        lower.includes('registered') ||
+        lower.includes('updated') ||
+        lower.includes('awaiting')
+      ) {
+        return <ShieldCheck className="h-4 w-4 text-[#B45309]" />;
+      }
       return <ShieldCheck className="h-4 w-4 text-[#1E6B34]" />;
+    }
     default:
       return <Info className="h-4 w-4 text-[#5B606B]" />;
   }
@@ -58,6 +71,7 @@ export function NotificationBell({
     useNotifications();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const displayUnread = unreadCount > 9 ? '9+' : String(unreadCount);
 
   useEffect(() => {
     if (!open) return;
@@ -109,7 +123,7 @@ export function NotificationBell({
             aria-hidden="true"
             className="font-mono-num absolute -top-1.5 -right-1.5 flex h-5 min-w-[20px] items-center justify-center rounded-full bg-[#B3261E] px-1 text-[10px] font-bold text-white ring-2 ring-[#EAECEE]"
           >
-            {unreadCount > 99 ? '99+' : unreadCount}
+            {displayUnread}
           </span>
         )}
       </button>
@@ -129,7 +143,7 @@ export function NotificationBell({
               </h3>
               {unreadCount > 0 && (
                 <span className="rounded-md bg-[#F3EFFE] px-1.5 py-0.5 text-[11px] font-semibold text-[#6B47E9]">
-                  {unreadCount} new
+                  {displayUnread} new
                 </span>
               )}
             </div>
@@ -161,7 +175,7 @@ export function NotificationBell({
                   }`}
                 >
                   <div className="mt-0.5 shrink-0">
-                    <KindIcon kind={n.kind} />
+                    <KindIcon kind={n.kind} title={n.title} />
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-start justify-between gap-2">

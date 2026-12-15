@@ -308,7 +308,7 @@ export function VeloBotWidget({
       if (!res.ok || !data.reply) {
         if (res.ok && !contentType.includes('application/json')) {
           setErrorMsg(
-            'VeloBot could not reach the /api/velobot backend (the server returned an HTML page instead of JSON). Redeploy with /api/velobot and GEMINI_API_KEY configured on Vercel, or run the full-stack dev server.',
+            'VeloBot could not reach the /api/velobot backend (the server returned an HTML page instead of JSON). Redeploy with /api/velobot and GEMINI_API_KEY configured on your host, or run the full-stack dev server.',
           );
           return;
         }
@@ -340,34 +340,28 @@ export function VeloBotWidget({
 
   return (
     <>
-      {/* Floating bottom-right trigger matching Wireframes Pages 1, 2, 4, 6 */}
+      {/* Floating bottom-left trigger so host badges (bottom-right) never overlap */}
       {!open && (
         <button
           type="button"
           onClick={() => setOpen(true)}
           aria-label="Ask VeloBot AI chat"
-          className="fixed right-5 bottom-5 z-40 inline-flex h-11 items-center gap-2 rounded-xl border border-white/10 bg-[#171923] px-4 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-[#232637] cursor-pointer"
+          className="fixed bottom-5 left-5 z-40 inline-flex h-11 items-center gap-2 rounded-xl border border-white/10 bg-[#171923] px-4 text-sm font-semibold text-white shadow-lg transition-colors hover:bg-[#232637] cursor-pointer"
         >
           <Bot className="h-4 w-4 text-[#C4B5FD]" />
           <span>Ask VeloBot</span>
         </button>
       )}
 
-      {/* Slide-over chat panel matching Wireframe Page 8 (page stays visible on the left) */}
+      {/* Slide-over chat panel anchored left */}
       {open && (
         <div
-          className="fixed inset-0 z-50 flex justify-end"
+          className="fixed inset-0 z-50 flex justify-start"
           role="dialog"
           aria-modal="true"
           aria-label="VeloBot AI assistant"
         >
-          <div
-            aria-hidden="true"
-            onClick={() => setOpen(false)}
-            className="flex-1 bg-black/25 backdrop-blur-[1px]"
-          />
-
-          <aside className="flex h-full w-full max-w-[430px] flex-col border-l border-[#E2E5EC] bg-white shadow-2xl">
+          <aside className="flex h-full w-full max-w-[430px] flex-col border-r border-[#E2E5EC] bg-white shadow-2xl">
             {/* Header */}
             <div className="flex items-center justify-between bg-[#171923] px-5 py-4 text-white">
               <div className="flex items-center gap-3">
@@ -478,6 +472,12 @@ export function VeloBotWidget({
               </button>
             </form>
           </aside>
+
+          <div
+            aria-hidden="true"
+            onClick={() => setOpen(false)}
+            className="flex-1 bg-black/25 backdrop-blur-[1px]"
+          />
         </div>
       )}
     </>

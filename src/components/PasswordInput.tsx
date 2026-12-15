@@ -8,6 +8,8 @@ interface PasswordInputProps {
   placeholder?: string;
   autoComplete?: string;
   required?: boolean;
+  invalid?: boolean;
+  ariaDescribedBy?: string;
   className?: string;
 }
 
@@ -18,6 +20,8 @@ export function PasswordInput({
   placeholder,
   autoComplete,
   required,
+  invalid = false,
+  ariaDescribedBy,
   className = 'h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] pr-16 pl-3 text-sm text-[#1C1F26]',
 }: PasswordInputProps) {
   const [visible, setVisible] = useState(false);
@@ -32,7 +36,11 @@ export function PasswordInput({
         placeholder={placeholder}
         autoComplete={autoComplete}
         required={required}
-        className={className}
+        aria-invalid={invalid || undefined}
+        aria-describedby={ariaDescribedBy}
+        className={`${className}${
+          invalid ? ' border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20' : ''
+        }`}
       />
       <button
         type="button"

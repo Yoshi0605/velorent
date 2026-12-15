@@ -8,6 +8,7 @@ import { PolicyModal, PolicyTab } from '../components/PolicyModal';
 import { ThemedDatePicker } from '../components/ThemedDatePicker';
 import { compressImageFile } from '../utils/compressImage';
 import {
+  focusFieldById,
   validateEmailWithDomainCheck,
   validatePhoneNumber,
 } from '../utils/rentalHelpers';
@@ -101,11 +102,33 @@ export function SignupPage({
     setGovIdDataUrl(compressed);
   };
 
+  const clearErr = (key: string) => {
+    setErrors((prev) => (prev[key] ? { ...prev, [key]: '' } : prev));
+  };
+
+  const SIGNUP_FIELD_MAP: Array<{ key: string; id: string; label: string }> = [
+    { key: 'inviteCode', id: 's-invite', label: 'Owner invite code' },
+    { key: 'first', id: 's-first', label: 'First name' },
+    { key: 'last', id: 's-last', label: 'Last name' },
+    { key: 'email', id: 's-email', label: 'Email' },
+    { key: 'phone', id: 's-phone', label: 'Contact number' },
+    { key: 'license', id: 's-lic', label: 'LTO License number' },
+    { key: 'pw', id: 's-pw', label: 'Password' },
+    { key: 'pw2', id: 's-pw2', label: 'Confirm password' },
+    { key: 'agree', id: 's-agree', label: 'Policy agreement' },
+  ];
+
+  const activeErrorEntries = SIGNUP_FIELD_MAP.filter(({ key }) => Boolean(errors[key]));
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const em = email.trim();
     const lic = license.trim().toUpperCase();
     const nextErr: Record<string, string> = {
+      inviteCode:
+        accountRole === 'admin' && requiresInviteForAdminSignup && !inviteCode.trim()
+          ? 'Owner invite code is required for Car Owner / Admin signup.'
+          : '',
       first: first.trim() ? '' : 'First name is required.',
       last: last.trim() ? '' : 'Last name is required.',
       email: validateEmailWithDomainCheck(em) || '',
@@ -119,7 +142,11 @@ export function SignupPage({
     };
 
     setErrors(nextErr);
-    if (Object.values(nextErr).some(Boolean)) return;
+    const firstInvalid = SIGNUP_FIELD_MAP.find(({ key }) => Boolean(nextErr[key]));
+    if (firstInvalid) {
+      focusFieldById(firstInvalid.id);
+      return;
+    }
 
     setSignupBusy(true);
     try {
@@ -144,12 +171,27 @@ export function SignupPage({
       onNavigate(isAdminRole(created.role) ? '/admin' : '/');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to create account.';
-      if (/license/i.test(msg)) {
+      if (/invite/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, inviteCode: msg }));
+        focusFieldById('s-invite');
+      } else if (/license/i.test(msg)) {
         setErrors((prev) => ({ ...prev, license: msg }));
+        focusFieldById('s-lic');
       } else if (/contact|phone|digit|\+63/i.test(msg)) {
         setErrors((prev) => ({ ...prev, phone: msg }));
+        focusFieldById('s-phone');
+      } else if (/password/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, pw: msg }));
+        focusFieldById('s-pw');
+      } else if (/first\s*name/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, first: msg }));
+        focusFieldById('s-first');
+      } else if (/last\s*name/i.test(msg)) {
+        setErrors((prev) => ({ ...prev, last: msg }));
+        focusFieldById('s-last');
       } else {
         setErrors((prev) => ({ ...prev, email: msg }));
+        focusFieldById('s-email');
       }
     } finally {
       setSignupBusy(false);
@@ -201,17 +243,31 @@ export function SignupPage({
             <div className="mt-3 rounded-xl border border-[#D8CEF9] bg-[#F8F7FF] p-3 text-xs text-[#4A4F5A] space-y-2">
               {requiresInviteForAdminSignup ? (
                 <>
-                  <p className="font-semibold text-[#1C1F26]">Owner Invite Code Required</p>
+                  <label htmlFor="s-invite" className="block font-semibold text-[#1C1F26]">
+                    Owner Invite Code Required
+                  </label>
                   <p className="text-[11px] text-[#5B606B]">
                     Enter your owner invite code below, or register as a Customer. Each owner manages their own vehicle listings, reservations, and payments.
                   </p>
                   <input
+                    id="s-invite"
                     type="password"
                     placeholder="Enter owner invite code"
                     value={inviteCode}
-                    onChange={(e) => setInviteCode(e.target.value)}
-                    className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                    aria-invalid={Boolean(errors.inviteCode) || undefined}
+                    onChange={(e) => {
+                      setInviteCode(e.target.value);
+                      clearErr('inviteCode');
+                    }}
+                    className={`h-9 w-full rounded-lg border bg-white px-3 text-xs ${
+                      errors.inviteCode
+                        ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                        : 'border-[#D5D8DE]'
+                    }`}
                   />
+                  {errors.inviteCode && (
+                    <p className="text-xs text-[#B3261E]">{errors.inviteCode}</p>
+                  )}
                 </>
               ) : (
                 <>
@@ -233,8 +289,16 @@ export function SignupPage({
                 <input
                   id="s-first"
                   value={first}
-                  onChange={(e) => setFirst(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  aria-invalid={Boolean(errors.first) || undefined}
+                  onChange={(e) => {
+                    setFirst(e.target.value);
+                    clearErr('first');
+                  }}
+                  className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                    errors.first
+                      ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                      : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                  }`}
                 />
                 {errors.first && <p className="mt-1 text-xs text-[#B3261E]">{errors.first}</p>}
               </div>
@@ -245,8 +309,16 @@ export function SignupPage({
                 <input
                   id="s-last"
                   value={last}
-                  onChange={(e) => setLast(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  aria-invalid={Boolean(errors.last) || undefined}
+                  onChange={(e) => {
+                    setLast(e.target.value);
+                    clearErr('last');
+                  }}
+                  className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                    errors.last
+                      ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                      : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                  }`}
                 />
                 {errors.last && <p className="mt-1 text-xs text-[#B3261E]">{errors.last}</p>}
               </div>
@@ -261,8 +333,16 @@ export function SignupPage({
                   id="s-email"
                   type="email"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  aria-invalid={Boolean(errors.email) || undefined}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearErr('email');
+                  }}
+                  className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                    errors.email
+                      ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                      : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                  }`}
                 />
                 {errors.email && <p className="mt-1 text-xs text-[#B3261E]">{errors.email}</p>}
               </div>
@@ -276,8 +356,16 @@ export function SignupPage({
                   type="tel"
                   placeholder="0917 555 0123"
                   value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                  aria-invalid={Boolean(errors.phone) || undefined}
+                  onChange={(e) => {
+                    setPhone(e.target.value);
+                    clearErr('phone');
+                  }}
+                  className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                    errors.phone
+                      ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                      : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                  }`}
                 />
                 {errors.phone && <p className="mt-1 text-xs text-[#B3261E]">{errors.phone}</p>}
               </div>
@@ -298,8 +386,16 @@ export function SignupPage({
                     id="s-lic"
                     placeholder="N01-23-000123"
                     value={license}
-                    onChange={(e) => setLicense(e.target.value)}
-                    className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-sm"
+                    aria-invalid={Boolean(errors.license) || undefined}
+                    onChange={(e) => {
+                      setLicense(e.target.value);
+                      clearErr('license');
+                    }}
+                    className={`font-mono-num h-10 w-full rounded-lg border bg-white px-3 text-sm ${
+                      errors.license
+                        ? 'border-[#B3261E] bg-[#FEF2F2]/50 focus:outline-none focus:ring-2 focus:ring-[#B3261E]/20'
+                        : 'border-[#D5D8DE]'
+                    }`}
                   />
                   {errors.license && <p className="mt-1 text-xs text-[#B3261E]">{errors.license}</p>}
                 </div>
@@ -396,7 +492,11 @@ export function SignupPage({
                   id="s-pw"
                   value={pw}
                   autoComplete="new-password"
-                  onChange={setPw}
+                  invalid={Boolean(errors.pw)}
+                  onChange={(val) => {
+                    setPw(val);
+                    clearErr('pw');
+                  }}
                 />
                 {errors.pw && <p className="mt-1 text-xs text-[#B3261E]">{errors.pw}</p>}
               </div>
@@ -409,7 +509,11 @@ export function SignupPage({
                   id="s-pw2"
                   value={pw2}
                   autoComplete="new-password"
-                  onChange={setPw2}
+                  invalid={Boolean(errors.pw2)}
+                  onChange={(val) => {
+                    setPw2(val);
+                    clearErr('pw2');
+                  }}
                 />
                 {errors.pw2 && <p className="mt-1 text-xs text-[#B3261E]">{errors.pw2}</p>}
               </div>
@@ -420,8 +524,14 @@ export function SignupPage({
                 id="s-agree"
                 type="checkbox"
                 checked={agree}
-                onChange={(e) => setAgree(e.target.checked)}
-                className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
+                aria-invalid={Boolean(errors.agree) || undefined}
+                onChange={(e) => {
+                  setAgree(e.target.checked);
+                  clearErr('agree');
+                }}
+                className={`mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9] ${
+                  errors.agree ? 'ring-2 ring-[#B3261E]/60 rounded' : ''
+                }`}
               />
               <span className="leading-relaxed">
                 <label htmlFor="s-agree" className="cursor-pointer">
@@ -452,6 +562,27 @@ export function SignupPage({
               </span>
             </div>
             {errors.agree && <p className="text-xs text-[#B3261E]">{errors.agree}</p>}
+
+            {activeErrorEntries.length > 0 && (
+              <div
+                role="alert"
+                className="rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]"
+              >
+                <p className="font-semibold">Please complete or fix:</p>
+                <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                  {activeErrorEntries.map(({ key, id, label }) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => focusFieldById(id)}
+                      className="font-semibold underline underline-offset-2 hover:text-[#6B47E9] cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
 
             <button
               type="submit"

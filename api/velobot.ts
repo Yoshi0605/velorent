@@ -1,4 +1,6 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
+import { checkAndIncrementRateLimit, extractClientIp } from '../server/auth.ts';
+import { getDb } from '../server/db.ts';
 
 export interface VeloBotHistoryItem {
   role: 'user' | 'model';
@@ -46,6 +48,8 @@ export interface VeloBotRequestPayload {
 interface VercelReq {
   method?: string;
   body?: unknown;
+  headers?: Record<string, string | string[] | undefined>;
+  ip?: string;
 }
 
 interface VercelRes {
@@ -405,7 +409,7 @@ export async function runVeloBotChat(
             status: 403,
             body: {
               error:
-                'Gemini API key was rejected. Please check your GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables.',
+                'Gemini API key was rejected. Please check your GEMINI_API_KEY in Settings > Secrets or Netlify Environment Variables.',
             },
           };
         }
@@ -447,6 +451,29 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed. Use POST.' });
     return;
+  }
+
+  try {
+    const db = await getDb();
+    const clientIp = extractClientIp({ headers: req.headers ?? {}, ip: req.ip });
+    const limit = await checkAndIncrementRateLimit(
+      db,
+      `velobot:${clientIp}`,
+      30,
+      15 * 60_000,
+      15 * 60_000,
+    );
+    if (!limit.allowed) {
+      res.status(429).json({
+        error: `Too many VeloBot requests. Please wait ${limit.retryAfterSeconds} seconds before sending another message.`,
+      });
+      return;
+    }
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code !== 'DB_NOT_CONFIGURED') {
+      console.warn('[VeloBot rate-limit fallback]', err instanceof Error ? err.message : err);
+    }
   }
 
   let payload: VeloBotRequestPayload = {};

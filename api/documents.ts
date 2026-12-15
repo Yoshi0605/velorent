@@ -4,7 +4,7 @@ import {
 } from '../server/velorentService.ts';
 import {
   getQueryParam,
-  requireAuthenticatedUser,
+  requireAuthorizedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -17,7 +17,10 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
   }
 
   try {
-    const { user } = await requireAuthenticatedUser(req, false);
+    const { user } = await requireAuthorizedUser(req, {
+      allowedRoles: ['renter', 'staff'],
+      requireCsrfCheck: false,
+    });
     const action = getQueryParam(req, 'action') || '';
 
     if (action === 'signed-url') {

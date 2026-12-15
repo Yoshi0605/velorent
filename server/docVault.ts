@@ -3,6 +3,19 @@ import crypto from 'node:crypto';
 let ephemeralDocEncryptionKey: Buffer | null = null;
 let ephemeralDocSigningSecret: string | null = null;
 let ephemeralWebhookSecret: string | null = null;
+const warnedMissingSecrets = new Set<string>();
+
+function warnMissingVaultSecret(envName: string): void {
+  if (warnedMissingSecrets.has(envName)) return;
+  warnedMissingSecrets.add(envName);
+  const isProd = process.env.NODE_ENV === 'production';
+  const isTest = Boolean(process.env.VELORENT_SQLITE_PATH?.includes('test'));
+  if (isProd && !isTest) {
+    console.warn(
+      `[VeloRent Vault] ${envName} is not configured; using an ephemeral key that resets on server restart.`,
+    );
+  }
+}
 
 function getDocEncryptionKey(): Buffer {
   const configured = process.env.DOCUMENT_ENCRYPTION_KEY?.trim();
@@ -10,6 +23,7 @@ function getDocEncryptionKey(): Buffer {
     return crypto.createHash('sha256').update(configured).digest();
   }
   if (!ephemeralDocEncryptionKey) {
+    warnMissingVaultSecret('DOCUMENT_ENCRYPTION_KEY');
     ephemeralDocEncryptionKey = crypto.randomBytes(32);
   }
   return ephemeralDocEncryptionKey;
@@ -19,6 +33,7 @@ function getDocSigningSecret(): string {
   const configured = process.env.DOCUMENT_SIGNING_SECRET?.trim();
   if (configured) return configured;
   if (!ephemeralDocSigningSecret) {
+    warnMissingVaultSecret('DOCUMENT_SIGNING_SECRET');
     ephemeralDocSigningSecret = crypto.randomBytes(32).toString('hex');
   }
   return ephemeralDocSigningSecret;
@@ -31,6 +46,7 @@ export function getPaymentWebhookSecret(): string {
     process.env.PAYMENT_WEBHOOK_SECRET?.trim();
   if (configured) return configured;
   if (!ephemeralWebhookSecret) {
+    warnMissingVaultSecret('PAYMONGO_WEBHOOK_SECRET');
     ephemeralWebhookSecret = crypto.randomBytes(32).toString('hex');
   }
   return ephemeralWebhookSecret;

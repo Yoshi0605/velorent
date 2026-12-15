@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   CreditCard,
+  FileSignature,
   FileText,
   Landmark,
   ShieldCheck,
@@ -22,6 +23,7 @@ import {
 import {
   ACTIVE_RESERVATION_STATUSES,
   countDays,
+  focusFieldById,
   formatPeso,
   validateCardExpiry,
   validatePaymentAccountName,
@@ -163,10 +165,13 @@ export function CheckoutPage({
   const [sigAccepted, setSigAccepted] = useState(false);
   const [sigBusy, setSigBusy] = useState(false);
   const [sigErr, setSigErr] = useState('');
+  const [showContractText, setShowContractText] = useState(false);
 
   useEffect(() => {
     if (!user) return;
-    setAccountName((prev) => prev || `${user.first} ${user.last}`.trim());
+    const fullName = `${user.first} ${user.last}`.trim();
+    setAccountName((prev) => prev || fullName);
+    setSigName((prev) => prev || fullName);
     setEwalletNumber((prev) => prev || user.phone || '');
   }, [user]);
 
@@ -283,6 +288,21 @@ export function CheckoutPage({
   const resolvedBankName =
     bankChoice === 'Other bank' ? customBankName.trim() : bankChoice;
 
+  const requiresAgreementFirst = Boolean(onSignRentalAgreement && !existingAgreement);
+
+  const ensureAgreementSignedForPayment = (target: 'gateway' | 'manual'): boolean => {
+    if (!requiresAgreementFirst) return true;
+    const msg = 'Please e-sign the Rental Agreement in Step 1 before completing payment.';
+    setSigErr(msg);
+    if (target === 'gateway') {
+      setGatewayErr(msg);
+    } else {
+      setErrorMsg(msg);
+    }
+    focusFieldById(sigName.trim().length < 2 ? 'checkout-sig-name' : 'checkout-sig-accept');
+    return false;
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -292,6 +312,10 @@ export function CheckoutPage({
       setErrorMsg(
         'These dates are no longer available because of another booking or blocked schedule. Please cancel this request and pick new dates.',
       );
+      return;
+    }
+
+    if (!ensureAgreementSignedForPayment('manual')) {
       return;
     }
 
@@ -319,8 +343,18 @@ export function CheckoutPage({
     }
 
     setFieldErrors(nextErrors);
-    if (Object.values(nextErrors).some(Boolean)) {
+    const orderedKeys: Array<{ key: string; id: string }> = [
+      { key: 'bankName', id: bankChoice === 'Other bank' ? 'pay-bank-custom' : 'pay-bank' },
+      { key: 'accountName', id: 'pay-name' },
+      { key: 'accountNumber', id: 'pay-num' },
+      { key: 'cardExpiry', id: 'pay-exp' },
+      { key: 'ref', id: 'pay-ref' },
+      { key: 'agreed', id: 'pay-agree' },
+    ];
+    const firstInvalid = orderedKeys.find(({ key }) => Boolean(nextErrors[key]));
+    if (firstInvalid) {
       setErrorMsg('Please review the highlighted fields before submitting.');
+      focusFieldById(firstInvalid.id);
       return;
     }
 
@@ -365,21 +399,33 @@ export function CheckoutPage({
         <div className="mt-6 flex flex-wrap items-center gap-3 text-xs font-semibold">
           <span className="text-[#1E6B34]">1. Select dates ✓</span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
-          <span className={submitted || isVerifiedPayment ? 'text-[#1E6B34]' : 'text-[#6B47E9]'}>
-            2. Review &amp; pay {submitted || isVerifiedPayment ? '✓' : ''}
+          <span className={existingAgreement ? 'text-[#1E6B34]' : 'text-[#6B47E9]'}>
+            2. E-sign agreement {existingAgreement ? '✓' : ''}
+          </span>
+          <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
+          <span
+            className={
+              submitted || isVerifiedPayment
+                ? 'text-[#1E6B34]'
+                : existingAgreement || !onSignRentalAgreement
+                ? 'text-[#6B47E9]'
+                : 'text-[#5B606B]'
+            }
+          >
+            3. Payment {submitted || isVerifiedPayment ? '✓' : ''}
           </span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
           <span className={isVerifiedPayment ? 'text-[#1E6B34]' : submitted ? 'text-[#6B47E9]' : 'text-[#5B606B]'}>
-            3. Owner verification {isVerifiedPayment ? '✓' : ''}
+            4. Owner verification {isVerifiedPayment ? '✓' : ''}
           </span>
           <span aria-hidden="true" className="text-[#9CA3AF]">→</span>
           <span className={isVerifiedPayment ? 'text-[#1E6B34]' : 'text-[#5B606B]'}>
-            4. Confirmed
+            5. Confirmed
           </span>
         </div>
 
         <h1 className="font-display mt-3 text-3xl font-extrabold tracking-tight text-[#1C1F26]">
-          Complete your payment
+          {requiresAgreementFirst ? 'Sign agreement & complete payment' : 'Complete your payment'}
         </h1>
 
         {isTerminalReservation && !submitted ? (
@@ -417,7 +463,9 @@ export function CheckoutPage({
               <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-[#1E6B34]" />
               <div>
                 <h2 className="font-display text-xl font-bold text-[#1C1F26]">
-                  Payment already verified
+                  {existingPayment.webhookVerified
+                    ? 'Payment confirmed via webhook'
+                    : 'Payment verified'}
                 </h2>
                 <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#4A4F5A]">
                   Your {existingPayment.method} payment (Ref{' '}
@@ -475,158 +523,364 @@ export function CheckoutPage({
           </div>
         ) : (
           <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1.4fr_1fr] lg:items-start">
-            {/* Left Payment Form */}
-            <form
-              onSubmit={handleSubmit}
-              noValidate
-              className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
-            >
-              {hasScheduleConflict && (
-                <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E]" />
-                  <div>
-                    <p className="font-bold">Dates no longer available</p>
-                    <p className="mt-0.5 leading-relaxed">
-                      These dates ({reservation.start} to {reservation.end}) now overlap with another active booking or blocked schedule. Please cancel this request and choose new dates.
-                    </p>
-                  </div>
-                </div>
-              )}
-              {existingPayment && existingPayment.status === 'Pending' && (
-                <div className="mb-4 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] p-3 text-xs text-[#78350F]">
-                  Payment reference <strong className="font-mono-num">{existingPayment.ref}</strong> is still pending{' '}
-                  {existingPayment.gatewayProvider && existingPayment.gatewayProvider !== 'manual'
-                    ? 'signed webhook confirmation.'
-                    : 'owner review. Submitting this form will update your pending payment details.'}
-                </div>
-              )}
-
-              {/* Phase 2: Server-Only Gateway Checkout (GCash / Card) */}
-              {onCreateGatewayCheckout && (
-                <div className="mb-6 rounded-xl border border-[#D8CEF9] bg-[#FAF8FF] p-4 space-y-3">
+            {/* Left Checkout Column: Step 1 E-Sign -> Step 2 Payment */}
+            <div className="space-y-6">
+              {onSignRentalAgreement && (
+                <section
+                  id="checkout-agreement-card"
+                  className={`rounded-2xl border bg-white p-6 space-y-4 ${
+                    existingAgreement
+                      ? 'border-[#B7DFC2]'
+                      : sigErr
+                      ? 'border-[#B3261E] ring-2 ring-[#B3261E]/15'
+                      : 'border-[#D8CEF9]'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-xs font-bold text-[#1C1F26]">
-                        Option A · Pay via Gateway (GCash or Card)
-                      </p>
-                      <p className="text-[11px] text-[#5B606B]">
-                        Amount is locked server-side ({formatPeso(reservation.total)}). Booking is confirmed only via verified webhook.
-                      </p>
-                    </div>
-                    <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#6B47E9] border border-[#D8CEF9]">
-                      Webhook-verified
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(['GCash', 'Card'] as const).map((ch) => (
-                      <button
-                        key={ch}
-                        type="button"
-                        onClick={() => setGatewayChannel(ch)}
-                        className={`h-8 rounded-lg border px-3 text-xs font-semibold cursor-pointer ${
-                          gatewayChannel === ch
-                            ? 'border-[#6B47E9] bg-[#6B47E9] text-white'
-                            : 'border-[#D5D8DE] bg-white text-[#1C1F26]'
+                    <div className="flex items-center gap-2">
+                      <FileSignature
+                        className={`h-4 w-4 shrink-0 ${
+                          existingAgreement ? 'text-[#1E6B34]' : 'text-[#6B47E9]'
                         }`}
-                      >
-                        {ch}
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      disabled={gatewayBusy || hasScheduleConflict}
-                      onClick={async () => {
-                        setGatewayErr('');
-                        setGatewayNotice('');
-                        setGatewayBusy(true);
-                        try {
-                          const res = await onCreateGatewayCheckout(reservation.id, gatewayChannel);
-                          setGatewayCheckoutUrl(res.checkoutUrl);
-                          setGatewaySandbox(res.sandboxMode);
-                          setGatewayNotice(
-                            res.sandboxMode
-                              ? `Sandbox ${gatewayChannel} checkout created (${res.payment.gatewayCheckoutId}). Trigger a signed webhook below to confirm.`
-                              : `PayMongo ${gatewayChannel} checkout ready (${res.payment.gatewayCheckoutId}). Complete payment to trigger webhook confirmation.`,
-                          );
-                        } catch (err) {
-                          setGatewayErr(
-                            err instanceof Error ? err.message : 'Unable to start gateway checkout.',
-                          );
-                        } finally {
-                          setGatewayBusy(false);
-                        }
-                      }}
-                      className="h-8 rounded-lg bg-[#1C1F26] px-3.5 text-xs font-semibold text-white hover:bg-[#2E3340] disabled:opacity-60 cursor-pointer"
-                    >
-                      {gatewayBusy ? 'Creating checkout...' : `Create ${gatewayChannel} checkout`}
-                    </button>
+                      />
+                      <h2 className="font-display text-lg font-bold text-[#1C1F26]">
+                        Step 1 · Rental Agreement E-Signature
+                      </h2>
+                    </div>
+                    {existingAgreement ? (
+                      <span className="rounded-md bg-[#ECFDF3] px-2.5 py-0.5 text-[11px] font-bold text-[#1E6B34]">
+                        Signed ✓
+                      </span>
+                    ) : (
+                      <span className="rounded-md bg-[#FFFBEB] px-2.5 py-0.5 text-[11px] font-bold text-[#B45309] border border-[#F3D8A8]">
+                        Required before payment
+                      </span>
+                    )}
                   </div>
 
-                  {gatewayCheckoutUrl && (
-                    <a
-                      href={gatewayCheckoutUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex h-8 items-center rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6]"
-                    >
-                      Proceed to PayMongo Checkout →
-                    </a>
-                  )}
+                  {existingAgreement ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B7DFC2] bg-[#F4FBF6] px-4 py-3 text-xs">
+                      <div>
+                        <p className="font-bold text-[#1E6B34]">
+                          Agreement VR-AGR-{reservation.id} signed &amp; timestamped
+                        </p>
+                        <p className="mt-0.5 text-[#4A4F5A]">
+                          Signed by <strong>{existingAgreement.signatureData}</strong> on{' '}
+                          {new Date(existingAgreement.signedAt).toLocaleString()}.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowContractText((prev) => !prev)}
+                        className="text-xs font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                      >
+                        {showContractText ? 'Hide contract' : 'View signed contract'}
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <p className="text-xs leading-relaxed text-[#4A4F5A]">
+                        Review and electronically sign the Metro Manila Pilot Rental Agreement for{' '}
+                        <strong className="text-[#1C1F26]">
+                          {vehicle.brand} {vehicle.model}
+                        </strong>{' '}
+                        ({reservation.start} to {reservation.end}, {formatPeso(reservation.total)}) to unlock payment below.
+                      </p>
 
-                  {(gatewaySandbox || existingPayment?.gatewayProvider === 'sandbox') &&
-                    existingPayment?.status === 'Pending' &&
-                    onSimulateSandboxWebhook && (
-                      <div className="flex flex-wrap items-center gap-2 border-t border-[#E5DFFA] pt-2.5">
-                        <span className="text-[11px] font-semibold text-[#5935D6]">
-                          Gateway Sandbox Simulator:
+                      <button
+                        type="button"
+                        onClick={() => setShowContractText((prev) => !prev)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                      >
+                        <FileText className="h-3.5 w-3.5" />
+                        <span>
+                          {showContractText
+                            ? 'Hide full Rental Agreement text'
+                            : 'Read Rental Agreement terms (v1.0-pilot)'}
                         </span>
+                      </button>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+                        <div>
+                          <label
+                            htmlFor="checkout-sig-name"
+                            className="mb-1 block text-xs font-semibold text-[#5B606B]"
+                          >
+                            Full legal name (e-signature) *
+                          </label>
+                          <input
+                            id="checkout-sig-name"
+                            type="text"
+                            placeholder={`${user.first} ${user.last}`}
+                            value={sigName}
+                            aria-invalid={Boolean(sigErr && sigName.trim().length < 2) || undefined}
+                            onChange={(e) => {
+                              setSigName(e.target.value);
+                              if (sigErr) setSigErr('');
+                            }}
+                            className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                              sigErr && sigName.trim().length < 2
+                                ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                                : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                            }`}
+                          />
+                        </div>
                         <button
                           type="button"
-                          disabled={gatewayBusy}
+                          disabled={sigBusy}
                           onClick={async () => {
-                            setGatewayErr('');
-                            setGatewayBusy(true);
+                            if (sigName.trim().length < 2) {
+                              setSigErr('Please type your full name (at least 2 characters) to sign.');
+                              focusFieldById('checkout-sig-name');
+                              return;
+                            }
+                            if (!sigAccepted) {
+                              setSigErr('Please tick the agreement acceptance box before signing.');
+                              focusFieldById('checkout-sig-accept');
+                              return;
+                            }
+                            setSigErr('');
+                            setSigBusy(true);
                             try {
-                              await onSimulateSandboxWebhook(reservation.id, 'paid');
-                              setGatewayNotice(
-                                'Signed payment.paid webhook verified! Payment and reservation are now Confirmed.',
-                              );
+                              await onSignRentalAgreement({
+                                reservationId: reservation.id,
+                                signatureName: sigName.trim(),
+                                accepted: true,
+                              });
+                              setGatewayErr('');
+                              setErrorMsg('');
                             } catch (err) {
-                              setGatewayErr(
-                                err instanceof Error ? err.message : 'Webhook simulation failed.',
+                              setSigErr(
+                                err instanceof Error ? err.message : 'Unable to save e-signature.',
                               );
                             } finally {
-                              setGatewayBusy(false);
+                              setSigBusy(false);
                             }
                           }}
-                          className="h-7 rounded-md bg-[#1E6B34] px-2.5 text-[11px] font-semibold text-white hover:bg-[#175529] cursor-pointer"
+                          className="h-10 rounded-lg bg-[#6B47E9] px-5 text-xs font-semibold text-white hover:bg-[#5935D6] disabled:opacity-50 whitespace-nowrap cursor-pointer"
                         >
-                          Simulate Paid Webhook
-                        </button>
-                        <button
-                          type="button"
-                          disabled={gatewayBusy}
-                          onClick={async () => {
-                            setGatewayErr('');
-                            setGatewayBusy(true);
-                            try {
-                              await onSimulateSandboxWebhook(reservation.id, 'failed');
-                              setGatewayNotice('Signed payment.failed webhook processed.');
-                            } catch (err) {
-                              setGatewayErr(
-                                err instanceof Error ? err.message : 'Webhook simulation failed.',
-                              );
-                            } finally {
-                              setGatewayBusy(false);
-                            }
-                          }}
-                          className="h-7 rounded-md border border-[#B3261E] bg-white px-2.5 text-[11px] font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                        >
-                          Simulate Failed Webhook
+                          {sigBusy ? 'Signing...' : 'E-sign & unlock payment'}
                         </button>
                       </div>
+
+                      <label
+                        htmlFor="checkout-sig-accept"
+                        className="flex items-start gap-2.5 text-xs text-[#4A4F5A] cursor-pointer"
+                      >
+                        <input
+                          id="checkout-sig-accept"
+                          type="checkbox"
+                          checked={sigAccepted}
+                          onChange={(e) => {
+                            setSigAccepted(e.target.checked);
+                            if (sigErr) setSigErr('');
+                          }}
+                          className="mt-0.5 h-4 w-4 cursor-pointer accent-[#6B47E9]"
+                        />
+                        <span>
+                          I have read and agree to the v1.0 Pilot Vehicle Rental Agreement terms, fuel &amp; condition inspection rules, and RA 10173 privacy terms.
+                        </span>
+                      </label>
+
+                      {sigErr && (
+                        <p role="alert" className="text-xs font-medium text-[#B3261E]">
+                          {sigErr}
+                        </p>
+                      )}
+                    </>
+                  )}
+
+                  {showContractText && (
+                    <pre className="whitespace-pre-wrap rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 font-sans text-[11px] leading-relaxed text-[#2F3440]">
+                      {existingAgreement?.agreementText ||
+                        [
+                          'VELORENT METRO MANILA — PILOT VEHICLE RENTAL AGREEMENT (TEMPLATE v1.0-PILOT)',
+                          `Agreement Reference: VR-AGR-${reservation.id}`,
+                          '',
+                          `1. PARTIES: Entered between the Partner Vehicle Owner/Dealer ("Lessor") and Renter "${user.first} ${user.last}" (Email: ${user.email}, LTO License: ${user.license || 'Pending'}, Contact: ${user.phone}) ("Lessee").`,
+                          `2. VEHICLE: ${vehicle.year} ${vehicle.brand} ${vehicle.model} (${vehicle.type}, ${vehicle.color}), Plate No. ${vehicle.plateNumber}, Pickup Hub: ${reservation.pickupHub}.`,
+                          `3. RENTAL TERM & RATES: Pickup ${reservation.start} through Return ${reservation.end}. Service Option: ${reservation.withDriver ? 'With Driver' : 'Self-Drive'}. Total Agreed Rental Fee: ${formatPeso(reservation.total)}.`,
+                          '4. ELIGIBILITY & HANDOVER: Renter must maintain Verified LTO driver’s license and government ID status prior to key handover. Subleasing or unauthorized drivers are prohibited.',
+                          '5. CONDITION, FUEL & RETURNS: Vehicle condition and fuel level are recorded at Check-Out and Check-In. Lessee covers traffic fines, tolls, late return fees, and trip-related damage.',
+                          '6. DATA PRIVACY (RA 10173): Personal and verification records are processed solely for rental verification and booking safety. Support & DPO: support@velorent.ph / dpo@velorent.ph.',
+                        ].join('\n')}
+                    </pre>
+                  )}
+                </section>
+              )}
+
+              <form
+                onSubmit={handleSubmit}
+                noValidate
+                className="rounded-2xl border border-[#E2E5EC] bg-white p-6"
+              >
+                {requiresAgreementFirst && (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] px-3.5 py-2.5 text-xs text-[#78350F]">
+                    <span>
+                      <strong>Step 2 · Payment</strong> unlocks after completing your Rental Agreement e-signature above.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        focusFieldById(
+                          sigName.trim().length < 2 ? 'checkout-sig-name' : 'checkout-sig-accept',
+                        )
+                      }
+                      className="font-semibold text-[#92400E] underline cursor-pointer"
+                    >
+                      Go to Step 1 ↑
+                    </button>
+                  </div>
+                )}
+
+                {hasScheduleConflict && (
+                  <div className="mb-4 flex items-start gap-2.5 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-3.5 text-xs text-[#991B1B]">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B3261E]" />
+                    <div>
+                      <p className="font-bold">Dates no longer available</p>
+                      <p className="mt-0.5 leading-relaxed">
+                        These dates ({reservation.start} to {reservation.end}) now overlap with another active booking or blocked schedule. Please cancel this request and choose new dates.
+                      </p>
+                    </div>
+                  </div>
+                )}
+                {existingPayment && existingPayment.status === 'Pending' && (
+                  <div className="mb-4 rounded-xl border border-[#F3D8A8] bg-[#FFFBEB] p-3 text-xs text-[#78350F]">
+                    Payment reference <strong className="font-mono-num">{existingPayment.ref}</strong> is still pending{' '}
+                    {existingPayment.gatewayProvider && existingPayment.gatewayProvider !== 'manual'
+                      ? 'signed webhook confirmation.'
+                      : 'owner review. Submitting this form will update your pending payment details.'}
+                  </div>
+                )}
+
+                {/* Phase 2: Server-Only Gateway Checkout (GCash / Card) */}
+                {onCreateGatewayCheckout && (
+                  <div className="mb-6 rounded-xl border border-[#D8CEF9] bg-[#FAF8FF] p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-[#1C1F26]">
+                          Option A · Pay via Gateway (GCash or Card)
+                        </p>
+                        <p className="text-[11px] text-[#5B606B]">
+                          Amount is locked server-side ({formatPeso(reservation.total)}). Booking is confirmed only via verified webhook.
+                        </p>
+                      </div>
+                      <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#6B47E9] border border-[#D8CEF9]">
+                        Webhook-verified
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(['GCash', 'Card'] as const).map((ch) => (
+                        <button
+                          key={ch}
+                          type="button"
+                          onClick={() => setGatewayChannel(ch)}
+                          className={`h-8 rounded-lg border px-3 text-xs font-semibold cursor-pointer ${
+                            gatewayChannel === ch
+                              ? 'border-[#6B47E9] bg-[#6B47E9] text-white'
+                              : 'border-[#D5D8DE] bg-white text-[#1C1F26]'
+                          }`}
+                        >
+                          {ch}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        disabled={gatewayBusy || hasScheduleConflict}
+                        onClick={async () => {
+                          if (!ensureAgreementSignedForPayment('gateway')) return;
+                          setGatewayErr('');
+                          setGatewayNotice('');
+                          setGatewayBusy(true);
+                          try {
+                            const res = await onCreateGatewayCheckout(reservation.id, gatewayChannel);
+                            setGatewayCheckoutUrl(res.checkoutUrl);
+                            setGatewaySandbox(res.sandboxMode);
+                            setGatewayNotice(
+                              res.sandboxMode
+                                ? `Sandbox ${gatewayChannel} checkout created (${res.payment.gatewayCheckoutId}). Trigger a signed webhook below to confirm.`
+                                : `PayMongo ${gatewayChannel} checkout ready (${res.payment.gatewayCheckoutId}). Complete payment to trigger webhook confirmation.`,
+                            );
+                          } catch (err) {
+                            setGatewayErr(
+                              err instanceof Error ? err.message : 'Unable to start gateway checkout.',
+                            );
+                          } finally {
+                            setGatewayBusy(false);
+                          }
+                        }}
+                        className="h-8 rounded-lg bg-[#1C1F26] px-3.5 text-xs font-semibold text-white hover:bg-[#2E3340] disabled:opacity-60 cursor-pointer"
+                      >
+                        {gatewayBusy ? 'Creating checkout...' : `Create ${gatewayChannel} checkout`}
+                      </button>
+                    </div>
+
+                    {gatewayCheckoutUrl && (
+                      <a
+                        href={gatewayCheckoutUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex h-8 items-center rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6]"
+                      >
+                        Proceed to PayMongo Checkout →
+                      </a>
                     )}
+
+                    {(gatewaySandbox || existingPayment?.gatewayProvider === 'sandbox') &&
+                      existingPayment?.status === 'Pending' &&
+                      onSimulateSandboxWebhook && (
+                        <div className="flex flex-wrap items-center gap-2 border-t border-[#E5DFFA] pt-2.5">
+                          <span className="text-[11px] font-semibold text-[#5935D6]">
+                            Gateway Sandbox Simulator:
+                          </span>
+                          <button
+                            type="button"
+                            disabled={gatewayBusy}
+                            onClick={async () => {
+                              if (!ensureAgreementSignedForPayment('gateway')) return;
+                              setGatewayErr('');
+                              setGatewayBusy(true);
+                              try {
+                                await onSimulateSandboxWebhook(reservation.id, 'paid');
+                                setGatewayNotice(
+                                  'Signed payment.paid webhook verified! Payment and reservation are now Confirmed.',
+                                );
+                              } catch (err) {
+                                setGatewayErr(
+                                  err instanceof Error ? err.message : 'Webhook simulation failed.',
+                                );
+                              } finally {
+                                setGatewayBusy(false);
+                              }
+                            }}
+                            className="h-7 rounded-md bg-[#1E6B34] px-2.5 text-[11px] font-semibold text-white hover:bg-[#175529] cursor-pointer"
+                          >
+                            Simulate Paid Webhook
+                          </button>
+                          <button
+                            type="button"
+                            disabled={gatewayBusy}
+                            onClick={async () => {
+                              setGatewayErr('');
+                              setGatewayBusy(true);
+                              try {
+                                await onSimulateSandboxWebhook(reservation.id, 'failed');
+                                setGatewayNotice('Signed payment.failed webhook processed.');
+                              } catch (err) {
+                                setGatewayErr(
+                                  err instanceof Error ? err.message : 'Webhook simulation failed.',
+                                );
+                              } finally {
+                                setGatewayBusy(false);
+                              }
+                            }}
+                            className="h-7 rounded-md border border-[#B3261E] bg-white px-2.5 text-[11px] font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            Simulate Failed Webhook
+                          </button>
+                        </div>
+                      )}
 
                   {gatewayNotice && <p className="text-xs font-medium text-[#1E6B34]">{gatewayNotice}</p>}
                   {gatewayErr && <p className="text-xs font-medium text-[#B3261E]">{gatewayErr}</p>}
@@ -799,11 +1053,16 @@ export function CheckoutPage({
                           type="text"
                           placeholder="e.g. Juan Dela Cruz"
                           value={accountName}
+                          aria-invalid={Boolean(fieldErrors.accountName) || undefined}
                           onChange={(e) => {
                             setAccountName(e.target.value);
                             clearFieldError('accountName');
                           }}
-                          className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                          className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                            fieldErrors.accountName
+                              ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                              : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                          }`}
                         />
                         {fieldErrors.accountName && (
                           <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountName}</p>
@@ -820,11 +1079,16 @@ export function CheckoutPage({
                           inputMode="tel"
                           placeholder="0917 555 0123"
                           value={ewalletNumber}
+                          aria-invalid={Boolean(fieldErrors.accountNumber) || undefined}
                           onChange={(e) => {
                             setEwalletNumber(e.target.value);
                             clearFieldError('accountNumber');
                           }}
-                          className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                          className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                            fieldErrors.accountNumber
+                              ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                              : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                          }`}
                         />
                         {fieldErrors.accountNumber ? (
                           <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountNumber}</p>
@@ -862,14 +1126,20 @@ export function CheckoutPage({
                         </select>
                         {bankChoice === 'Other bank' && (
                           <input
+                            id="pay-bank-custom"
                             type="text"
                             placeholder="Enter bank name"
                             value={customBankName}
+                            aria-invalid={Boolean(fieldErrors.bankName) || undefined}
                             onChange={(e) => {
                               setCustomBankName(e.target.value);
                               clearFieldError('bankName');
                             }}
-                            className="mt-2 h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
+                            className={`mt-2 h-9 w-full rounded-lg border px-3 text-xs ${
+                              fieldErrors.bankName
+                                ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                                : 'border-[#D5D8DE] bg-white'
+                            }`}
                           />
                         )}
                         {fieldErrors.bankName && (
@@ -886,11 +1156,16 @@ export function CheckoutPage({
                           type="text"
                           placeholder="e.g. Juan Dela Cruz"
                           value={accountName}
+                          aria-invalid={Boolean(fieldErrors.accountName) || undefined}
                           onChange={(e) => {
                             setAccountName(e.target.value);
                             clearFieldError('accountName');
                           }}
-                          className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                          className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                            fieldErrors.accountName
+                              ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                              : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                          }`}
                         />
                         {fieldErrors.accountName && (
                           <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountName}</p>
@@ -908,11 +1183,16 @@ export function CheckoutPage({
                         inputMode="numeric"
                         placeholder="e.g. 1234-5678-9012"
                         value={bankAccountNumber}
+                        aria-invalid={Boolean(fieldErrors.accountNumber) || undefined}
                         onChange={(e) => {
                           setBankAccountNumber(e.target.value);
                           clearFieldError('accountNumber');
                         }}
-                        className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                        className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                          fieldErrors.accountNumber
+                            ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                            : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                        }`}
                       />
                       {fieldErrors.accountNumber ? (
                         <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountNumber}</p>
@@ -958,11 +1238,16 @@ export function CheckoutPage({
                         type="text"
                         placeholder="Name printed on card"
                         value={accountName}
+                        aria-invalid={Boolean(fieldErrors.accountName) || undefined}
                         onChange={(e) => {
                           setAccountName(e.target.value);
                           clearFieldError('accountName');
                         }}
-                        className="h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                        className={`h-10 w-full rounded-lg border px-3 text-sm ${
+                          fieldErrors.accountName
+                            ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                            : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                        }`}
                       />
                       {fieldErrors.accountName && (
                         <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountName}</p>
@@ -981,12 +1266,17 @@ export function CheckoutPage({
                           maxLength={4}
                           placeholder="e.g. 4242"
                           value={cardLast4}
+                          aria-invalid={Boolean(fieldErrors.accountNumber) || undefined}
                           onChange={(e) => {
                             const digitsOnly = e.target.value.replace(/\D/g, '').slice(0, 4);
                             setCardLast4(digitsOnly);
                             clearFieldError('accountNumber');
                           }}
-                          className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                          className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                            fieldErrors.accountNumber
+                              ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                              : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                          }`}
                         />
                         {fieldErrors.accountNumber ? (
                           <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.accountNumber}</p>
@@ -1008,6 +1298,7 @@ export function CheckoutPage({
                           maxLength={5}
                           placeholder="MM/YY"
                           value={cardExpiry}
+                          aria-invalid={Boolean(fieldErrors.cardExpiry) || undefined}
                           onChange={(e) => {
                             let v = e.target.value.replace(/[^\d/]/g, '');
                             if (v.length === 2 && cardExpiry.length === 1 && !v.includes('/')) {
@@ -1016,7 +1307,11 @@ export function CheckoutPage({
                             setCardExpiry(v.slice(0, 5));
                             clearFieldError('cardExpiry');
                           }}
-                          className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                          className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                            fieldErrors.cardExpiry
+                              ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                              : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                          }`}
                         />
                         {fieldErrors.cardExpiry && (
                           <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.cardExpiry}</p>
@@ -1046,11 +1341,16 @@ export function CheckoutPage({
                           : 'e.g. AUTH-88421'
                       }
                       value={refCode}
+                      aria-invalid={Boolean(fieldErrors.ref) || undefined}
                       onChange={(e) => {
                         setRefCode(e.target.value);
                         clearFieldError('ref');
                       }}
-                      className="font-mono-num h-10 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-sm"
+                      className={`font-mono-num h-10 w-full rounded-lg border px-3 text-sm ${
+                        fieldErrors.ref
+                          ? 'border-[#B3261E] bg-[#FEF2F2]/50'
+                          : 'border-[#D5D8DE] bg-[#F4F5F7]'
+                      }`}
                     />
                     {fieldErrors.ref && (
                       <p className="mt-1 text-xs text-[#B3261E]">{fieldErrors.ref}</p>
@@ -1207,6 +1507,7 @@ export function CheckoutPage({
                 </div>
               </div>
             </form>
+          </div>
 
             {/* Right Rental Summary Card */}
             <aside className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
@@ -1260,72 +1561,31 @@ export function CheckoutPage({
                 </div>
               </dl>
 
-              {/* Rental Agreement Quick E-Signature Status */}
               {onSignRentalAgreement && (
-                <div className="mt-5 border-t border-[#ECEDF2] pt-4 text-xs space-y-2.5">
+                <div className="mt-5 border-t border-[#ECEDF2] pt-4 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-bold text-[#1C1F26]">Rental Agreement</span>
                     {existingAgreement ? (
-                      <span className="font-semibold text-[#1E6B34]">
-                        Signed ✓
-                      </span>
+                      <span className="font-semibold text-[#1E6B34]">Signed ✓</span>
                     ) : (
-                      <span className="font-semibold text-[#B45309]">Required before pickup</span>
-                    )}
-                  </div>
-                  {existingAgreement ? (
-                    <p className="text-[11px] text-[#5B606B]">
-                      E-signed by <strong>{existingAgreement.signatureData}</strong> on{' '}
-                      {new Date(existingAgreement.signedAt).toLocaleString()}.
-                    </p>
-                  ) : (
-                    <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-3 space-y-2">
-                      <p className="text-[11px] leading-relaxed text-[#4A4F5A]">
-                        Sign the standard Metro Manila Rental Agreement now or anytime from My bookings before pickup.
-                      </p>
-                      <input
-                        type="text"
-                        placeholder="Type full name as e-signature"
-                        value={sigName}
-                        onChange={(e) => setSigName(e.target.value)}
-                        className="h-8 w-full rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs"
-                      />
-                      <label className="flex items-start gap-2 text-[11px] text-[#4A4F5A] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={sigAccepted}
-                          onChange={(e) => setSigAccepted(e.target.checked)}
-                          className="mt-0.5 h-3.5 w-3.5 accent-[#6B47E9]"
-                        />
-                        <span>I accept the v1.0 Pilot Rental Agreement terms &amp; condition rules.</span>
-                      </label>
-                      {sigErr && <p className="text-[11px] text-[#B3261E]">{sigErr}</p>}
                       <button
                         type="button"
-                        disabled={sigBusy || !sigAccepted || sigName.trim().length < 2}
-                        onClick={async () => {
-                          setSigErr('');
-                          setSigBusy(true);
-                          try {
-                            await onSignRentalAgreement({
-                              reservationId: reservation.id,
-                              signatureName: sigName.trim(),
-                              accepted: true,
-                            });
-                          } catch (err) {
-                            setSigErr(
-                              err instanceof Error ? err.message : 'Unable to save e-signature.',
-                            );
-                          } finally {
-                            setSigBusy(false);
-                          }
-                        }}
-                        className="h-8 w-full rounded-lg border border-[#6B47E9] bg-white px-3 text-xs font-semibold text-[#6B47E9] hover:bg-[#F5F2FF] disabled:opacity-50 cursor-pointer"
+                        onClick={() =>
+                          focusFieldById(
+                            sigName.trim().length < 2 ? 'checkout-sig-name' : 'checkout-sig-accept',
+                          )
+                        }
+                        className="font-semibold text-[#B45309] underline cursor-pointer"
                       >
-                        {sigBusy ? 'Signing...' : 'E-sign Rental Agreement'}
+                        Step 1 pending ↑
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-[#5B606B]">
+                    {existingAgreement
+                      ? `E-signed by ${existingAgreement.signatureData}.`
+                      : 'Sign in Step 1 above before submitting payment.'}
+                  </p>
                 </div>
               )}
             </aside>

@@ -2,11 +2,14 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { getDb, type TxClient } from './db.ts';
 import {
-  hashPassword,
-  verifyPassword,
-  mapUserRowToDTO,
+  checkAndIncrementRateLimit,
+  clearRateLimit,
   createSession,
   deleteSessionByToken,
+  hashPassword,
+  mapUserRowToDTO,
+  needsPasswordRehash,
+  verifyPassword,
   type UserRow,
 } from './auth.ts';
 import {
@@ -39,6 +42,8 @@ import {
   type VehicleInspection,
 } from '../src/types.ts';
 import {
+  calculateRentalPrice,
+  countDays,
   validateCardExpiry,
   validateEmailWithDomainCheck,
   validatePasswordChange,
@@ -49,7 +54,7 @@ import {
 } from '../src/utils/rentalHelpers.ts';
 
 export const SUPER_ADMIN_EMAIL = 'jhonrouvickatienza@gmail.com';
-export { PILOT_TENANT_ID };
+export { countDays, PILOT_TENANT_ID };
 
 export class HttpError extends Error {
   status: number;
@@ -66,6 +71,12 @@ export const ACTIVE_RESERVATION_STATUSES = [
   'Ongoing',
   'Cancel Requested',
 ] as const;
+
+function isOverlapConstraintError(err: unknown): boolean {
+  const code = (err as { code?: string })?.code;
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return code === '23P01' || msg.includes('VEHICLE_DATE_CONFLICT') || msg.includes('no_overlapping_active_bookings');
+}
 
 export function assertOwnerLtoVerified(adminUser: User): void {
   if (adminUser.role === 'super_admin') return;
@@ -90,12 +101,12 @@ async function assertUniqueUserLicense(
   if (!compact) return;
   const existing = excludeUserId
     ? await tx.queryOne<{ id: number }>(
-        "SELECT id FROM users WHERE REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
-        [compact, excludeUserId],
+        "SELECT id FROM users WHERE tenant_id = ? AND REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
+        [PILOT_TENANT_ID, compact, excludeUserId],
       )
     : await tx.queryOne<{ id: number }>(
-        "SELECT id FROM users WHERE REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? LIMIT 1",
-        [compact],
+        "SELECT id FROM users WHERE tenant_id = ? AND REPLACE(REPLACE(UPPER(TRIM(license)), '-', ''), ' ', '') = ? LIMIT 1",
+        [PILOT_TENANT_ID, compact],
       );
   if (existing) {
     throw new HttpError(
@@ -121,13 +132,6 @@ export function getOneYearLaterISO(): string {
     return toISO(new Date(d.getFullYear() + 1, d.getMonth() + 1, 0));
   }
   return toISO(target);
-}
-
-export function countDays(start: string, end: string): number {
-  if (!start || !end || end < start) return 0;
-  const s = new Date(start + 'T00:00:00');
-  const e = new Date(end + 'T00:00:00');
-  return Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
 }
 
 export function sanitizeImageUrl(raw: unknown): string | undefined {
@@ -490,13 +494,13 @@ async function upsertPrivateDocument(
   const encrypted = encryptDocumentPayload(plainDataUrl);
   const now = new Date().toISOString();
   const existing = await tx.queryOne<{ id: number }>(
-    'SELECT id FROM private_documents WHERE user_id = ? AND doc_type = ?',
-    [userId, docType],
+    'SELECT id FROM private_documents WHERE tenant_id = ? AND user_id = ? AND doc_type = ?',
+    [PILOT_TENANT_ID, userId, docType],
   );
   if (existing) {
     await tx.execute(
-      'UPDATE private_documents SET file_name = ?, encrypted_data = ?, updated_at = ? WHERE id = ?',
-      [fileName, encrypted, now, existing.id],
+      'UPDATE private_documents SET file_name = ?, encrypted_data = ?, updated_at = ? WHERE id = ? AND tenant_id = ?',
+      [fileName, encrypted, now, existing.id, PILOT_TENANT_ID],
     );
   } else {
     await tx.execute(
@@ -510,7 +514,8 @@ async function upsertPrivateDocument(
 async function attachDocumentFlags(tx: TxClient, users: User[]): Promise<User[]> {
   if (users.length === 0) return users;
   const rows = await tx.query<{ user_id: number; doc_type: string }>(
-    'SELECT user_id, doc_type FROM private_documents',
+    'SELECT user_id, doc_type FROM private_documents WHERE tenant_id = ?',
+    [PILOT_TENANT_ID],
   );
   const map = new Map<number, { lic: boolean; gov: boolean }>();
   for (const r of rows) {
@@ -547,10 +552,11 @@ async function createNotification(
   const createdAt = new Date().toISOString();
   await tx.execute(
     `INSERT INTO notifications
-     (id, recipient_role, recipient_user_id, title, message, reason, refund_amount, kind, link, is_read, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+     (id, tenant_id, recipient_role, recipient_user_id, title, message, reason, refund_amount, kind, link, is_read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
     [
       id,
+      PILOT_TENANT_ID,
       input.recipientRole,
       input.recipientUserId ?? null,
       input.title.slice(0, 140),
@@ -585,13 +591,17 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
   const db = await getDb();
 
   const adminCountRow = await db.queryOne<{ cnt: number }>(
-    "SELECT COUNT(*) AS cnt FROM users WHERE role IN ('admin', 'super_admin')",
+    "SELECT COUNT(*) AS cnt FROM users WHERE tenant_id = ? AND role IN ('admin', 'super_admin', 'staff')",
+    [PILOT_TENANT_ID],
   );
   const hasAdmin = Number(adminCountRow?.cnt || 0) > 0;
   const requiresInviteForAdminSignup =
     hasAdmin && Boolean(process.env.ADMIN_INVITE_CODE?.trim());
 
-  const vehicleRows = await db.query<VehicleRow>('SELECT * FROM vehicles ORDER BY id ASC');
+  const vehicleRows = await db.query<VehicleRow>(
+    'SELECT * FROM vehicles WHERE tenant_id = ? ORDER BY id ASC',
+    [PILOT_TENANT_ID],
+  );
   const vehicles = vehicleRows.map(mapVehicleRow);
 
   const availRows = await db.query<{
@@ -603,7 +613,8 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
   }>(
     `SELECT id, vehicle_id, start_date, end_date, status
      FROM reservations
-     WHERE status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')`,
+     WHERE tenant_id = ? AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')`,
+    [PILOT_TENANT_ID],
   );
   const availabilitySlots: AvailabilitySlot[] = availRows.map((r) => ({
     id: Number(r.id),
@@ -614,7 +625,8 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
   }));
 
   const feedbackRows = await db.query<FeedbackRow>(
-    'SELECT * FROM feedbacks ORDER BY id DESC LIMIT 200',
+    'SELECT * FROM feedbacks WHERE tenant_id = ? ORDER BY id DESC LIMIT 200',
+    [PILOT_TENANT_ID],
   );
   const feedbacks = feedbackRows.map(mapFeedbackRow);
 
@@ -641,15 +653,16 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
 
   if (currentUser.role === 'super_admin') {
     const [userRows, resRows, payRows, notifRows, agrRows, inspRows, logRows] = await Promise.all([
-      db.query<UserRow>('SELECT * FROM users ORDER BY id ASC'),
-      db.query<ReservationRow>('SELECT * FROM reservations ORDER BY id DESC'),
-      db.query<PaymentRow>('SELECT * FROM payments ORDER BY id DESC'),
+      db.query<UserRow>('SELECT * FROM users WHERE tenant_id = ? ORDER BY id ASC', [PILOT_TENANT_ID]),
+      db.query<ReservationRow>('SELECT * FROM reservations WHERE tenant_id = ? ORDER BY id DESC', [PILOT_TENANT_ID]),
+      db.query<PaymentRow>('SELECT * FROM payments WHERE tenant_id = ? ORDER BY id DESC', [PILOT_TENANT_ID]),
       db.query<NotificationRow>(
-        "SELECT * FROM notifications WHERE recipient_role = 'admin' ORDER BY created_at DESC LIMIT 100",
+        "SELECT * FROM notifications WHERE tenant_id = ? AND recipient_role = 'admin' AND (recipient_user_id IS NULL OR recipient_user_id = ?) ORDER BY created_at DESC LIMIT 100",
+        [PILOT_TENANT_ID, currentUser.id],
       ),
-      db.query<RentalAgreementRow>('SELECT * FROM rental_agreements ORDER BY id DESC'),
-      db.query<VehicleInspectionRow>('SELECT * FROM vehicle_inspections ORDER BY id DESC'),
-      db.query<DocumentAccessLogRow>('SELECT * FROM document_access_logs ORDER BY id DESC LIMIT 150'),
+      db.query<RentalAgreementRow>('SELECT * FROM rental_agreements WHERE tenant_id = ? ORDER BY id DESC', [PILOT_TENANT_ID]),
+      db.query<VehicleInspectionRow>('SELECT * FROM vehicle_inspections WHERE tenant_id = ? ORDER BY id DESC', [PILOT_TENANT_ID]),
+      db.query<DocumentAccessLogRow>('SELECT * FROM document_access_logs WHERE tenant_id = ? ORDER BY id DESC LIMIT 150', [PILOT_TENANT_ID]),
     ]);
     const users = await attachDocumentFlags(db, userRows.map(mapUserRowToDTO));
     return {
@@ -675,60 +688,63 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
       db.query<UserRow>(
         `SELECT DISTINCT u.*
          FROM users u
-         WHERE u.id = ?
-            OR u.id IN (
-              SELECT r.user_id
-              FROM reservations r
-              INNER JOIN vehicles v ON v.id = r.vehicle_id
-              WHERE v.owner_id = ?
-            )
+         WHERE u.tenant_id = ?
+           AND (
+             u.id = ?
+             OR u.id IN (
+               SELECT r.user_id
+               FROM reservations r
+               INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+               WHERE r.tenant_id = ? AND v.owner_id = ?
+             )
+           )
          ORDER BY u.id ASC`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, PILOT_TENANT_ID, currentUser.id],
       ),
       db.query<ReservationRow>(
         `SELECT r.*
          FROM reservations r
-         INNER JOIN vehicles v ON v.id = r.vehicle_id
-         WHERE v.owner_id = ? OR r.user_id = ?
+         INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+         WHERE r.tenant_id = ? AND (v.owner_id = ? OR r.user_id = ?)
          ORDER BY r.id DESC`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, currentUser.id],
       ),
       db.query<PaymentRow>(
         `SELECT p.*
          FROM payments p
-         INNER JOIN reservations r ON r.id = p.res_id
-         INNER JOIN vehicles v ON v.id = r.vehicle_id
-         WHERE v.owner_id = ? OR p.user_id = ?
+         INNER JOIN reservations r ON r.id = p.res_id AND r.tenant_id = p.tenant_id
+         INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+         WHERE p.tenant_id = ? AND (v.owner_id = ? OR p.user_id = ?)
          ORDER BY p.id DESC`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, currentUser.id],
       ),
       db.query<NotificationRow>(
-        "SELECT * FROM notifications WHERE recipient_role = 'admin' AND recipient_user_id = ? ORDER BY created_at DESC LIMIT 60",
-        [currentUser.id],
+        'SELECT * FROM notifications WHERE tenant_id = ? AND recipient_user_id = ? ORDER BY created_at DESC LIMIT 60',
+        [PILOT_TENANT_ID, currentUser.id],
       ),
       db.query<RentalAgreementRow>(
         `SELECT a.*
          FROM rental_agreements a
-         INNER JOIN reservations r ON r.id = a.reservation_id
-         INNER JOIN vehicles v ON v.id = r.vehicle_id
-         WHERE v.owner_id = ? OR r.user_id = ?
+         INNER JOIN reservations r ON r.id = a.reservation_id AND r.tenant_id = a.tenant_id
+         INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+         WHERE a.tenant_id = ? AND (v.owner_id = ? OR r.user_id = ?)
          ORDER BY a.id DESC`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, currentUser.id],
       ),
       db.query<VehicleInspectionRow>(
         `SELECT i.*
          FROM vehicle_inspections i
-         INNER JOIN reservations r ON r.id = i.reservation_id
-         INNER JOIN vehicles v ON v.id = r.vehicle_id
-         WHERE v.owner_id = ? OR r.user_id = ?
+         INNER JOIN reservations r ON r.id = i.reservation_id AND r.tenant_id = i.tenant_id
+         INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+         WHERE i.tenant_id = ? AND (v.owner_id = ? OR r.user_id = ?)
          ORDER BY i.id DESC`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, currentUser.id],
       ),
       db.query<DocumentAccessLogRow>(
         `SELECT * FROM document_access_logs
-         WHERE accessed_by_user_id = ? OR target_user_id = ?
+         WHERE tenant_id = ? AND (accessed_by_user_id = ? OR target_user_id = ?)
          ORDER BY id DESC LIMIT 100`,
-        [currentUser.id, currentUser.id],
+        [PILOT_TENANT_ID, currentUser.id, currentUser.id],
       ),
     ]);
     const users = await attachDocumentFlags(db, userRows.map(mapUserRowToDTO));
@@ -752,30 +768,30 @@ export async function getBootstrapState(currentUser: User | null): Promise<Boots
 
   const [resRows, payRows, notifRows, agrRows, inspRows] = await Promise.all([
     db.query<ReservationRow>(
-      'SELECT * FROM reservations WHERE user_id = ? ORDER BY id DESC',
-      [currentUser.id],
+      'SELECT * FROM reservations WHERE tenant_id = ? AND user_id = ? ORDER BY id DESC',
+      [PILOT_TENANT_ID, currentUser.id],
     ),
     db.query<PaymentRow>(
-      'SELECT * FROM payments WHERE user_id = ? ORDER BY id DESC',
-      [currentUser.id],
+      'SELECT * FROM payments WHERE tenant_id = ? AND user_id = ? ORDER BY id DESC',
+      [PILOT_TENANT_ID, currentUser.id],
     ),
     db.query<NotificationRow>(
-      "SELECT * FROM notifications WHERE recipient_role = 'customer' AND recipient_user_id = ? ORDER BY created_at DESC LIMIT 60",
-      [currentUser.id],
+      "SELECT * FROM notifications WHERE tenant_id = ? AND recipient_role = 'customer' AND recipient_user_id = ? ORDER BY created_at DESC LIMIT 60",
+      [PILOT_TENANT_ID, currentUser.id],
     ),
     db.query<RentalAgreementRow>(
       `SELECT a.* FROM rental_agreements a
-       INNER JOIN reservations r ON r.id = a.reservation_id
-       WHERE r.user_id = ?
+       INNER JOIN reservations r ON r.id = a.reservation_id AND r.tenant_id = a.tenant_id
+       WHERE a.tenant_id = ? AND r.user_id = ?
        ORDER BY a.id DESC`,
-      [currentUser.id],
+      [PILOT_TENANT_ID, currentUser.id],
     ),
     db.query<VehicleInspectionRow>(
       `SELECT i.* FROM vehicle_inspections i
-       INNER JOIN reservations r ON r.id = i.reservation_id
-       WHERE r.user_id = ?
+       INNER JOIN reservations r ON r.id = i.reservation_id AND r.tenant_id = i.tenant_id
+       WHERE i.tenant_id = ? AND r.user_id = ?
        ORDER BY i.id DESC`,
-      [currentUser.id],
+      [PILOT_TENANT_ID, currentUser.id],
     ),
   ]);
 
@@ -842,15 +858,16 @@ export async function signupUser(rawInput: unknown) {
 
   const created = await db.transaction(async (tx) => {
     const existing = await tx.queryOne<{ id: number }>(
-      'SELECT id FROM users WHERE LOWER(email) = ?',
-      [emailLower],
+      'SELECT id FROM users WHERE tenant_id = ? AND LOWER(email) = ?',
+      [PILOT_TENANT_ID, emailLower],
     );
     if (existing) {
       throw new HttpError(409, 'This email address is already registered. Please log in instead.');
     }
 
     const adminCount = await tx.queryOne<{ cnt: number }>(
-      "SELECT COUNT(*) AS cnt FROM users WHERE role IN ('admin', 'super_admin')",
+      "SELECT COUNT(*) AS cnt FROM users WHERE tenant_id = ? AND role IN ('admin', 'super_admin', 'staff')",
+      [PILOT_TENANT_ID],
     );
     const hasAdmin = Number(adminCount?.cnt || 0) > 0;
 
@@ -946,12 +963,16 @@ export async function signupUser(rawInput: unknown) {
       );
     }
 
-    const userRow = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [userId]);
+    const userRow = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [userId, PILOT_TENANT_ID],
+    );
     if (!userRow) throw new HttpError(500, 'Failed to load created user.');
 
     if (assignedRole === 'customer' && (cleanLicenseDataUrl || licenseNum)) {
       const superAdmins = await tx.query<{ id: number }>(
-        "SELECT id FROM users WHERE role = 'super_admin'",
+        "SELECT id FROM users WHERE tenant_id = ? AND role = 'super_admin'",
+        [PILOT_TENANT_ID],
       );
       for (const sa of superAdmins) {
         await createNotification(tx, {
@@ -965,7 +986,8 @@ export async function signupUser(rawInput: unknown) {
       }
     } else if (assignedRole === 'admin') {
       const superAdmins = await tx.query<{ id: number }>(
-        "SELECT id FROM users WHERE role = 'super_admin'",
+        "SELECT id FROM users WHERE tenant_id = ? AND role = 'super_admin'",
+        [PILOT_TENANT_ID],
       );
       for (const sa of superAdmins) {
         await createNotification(tx, {
@@ -995,25 +1017,73 @@ const loginSchema = z.object({
   rememberMe: z.boolean().optional().default(true),
 });
 
-export async function loginUser(rawInput: unknown) {
+export async function loginUser(rawInput: unknown, clientIp = 'unknown') {
   const parsed = loginSchema.safeParse(rawInput);
   if (!parsed.success) {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid credentials.');
   }
   const { email, password, rememberMe } = parsed.data;
+  const emailLower = email.toLowerCase();
   const db = await getDb();
+
+  const ipLimit = await checkAndIncrementRateLimit(
+    db,
+    `login-ip:${clientIp}`,
+    25,
+    15 * 60 * 1000,
+    15 * 60 * 1000,
+  );
+  if (!ipLimit.allowed) {
+    throw new HttpError(
+      429,
+      `Too many login attempts from this network. Try again in ${Math.ceil(ipLimit.retryAfterSeconds / 60)} minute(s).`,
+    );
+  }
+
+  const acctBucket = `login:${emailLower}:${clientIp}`;
+  const acctLimit = await checkAndIncrementRateLimit(
+    db,
+    acctBucket,
+    5,
+    15 * 60 * 1000,
+    15 * 60 * 1000,
+  );
+  if (!acctLimit.allowed) {
+    throw new HttpError(
+      429,
+      `Too many failed login attempts for this account. Try again in ${Math.ceil(acctLimit.retryAfterSeconds / 60)} minute(s).`,
+    );
+  }
+
   const row = await db.queryOne<UserRow>(
-    'SELECT * FROM users WHERE LOWER(email) = ?',
-    [email.toLowerCase()],
+    'SELECT * FROM users WHERE tenant_id = ? AND LOWER(email) = ?',
+    [PILOT_TENANT_ID, emailLower],
   );
   if (!row || !verifyPassword(password, row.password_hash)) {
     throw new HttpError(401, 'Incorrect email or password.');
   }
+  if (row.banned) {
+    throw new HttpError(
+      403,
+      `Your account has been restricted${row.ban_reason ? ` (${row.ban_reason})` : ''}. Please contact support.`,
+    );
+  }
+
+  await clearRateLimit(db, acctBucket);
+
+  if (needsPasswordRehash(row.password_hash)) {
+    const upgradedHash = hashPassword(password);
+    await db.execute('UPDATE users SET password_hash = ? WHERE id = ? AND tenant_id = ?', [
+      upgradedHash,
+      row.id,
+      PILOT_TENANT_ID,
+    ]);
+  }
 
   if (row.email.toLowerCase() === SUPER_ADMIN_EMAIL && row.role !== 'super_admin') {
     await db.execute(
-      "UPDATE users SET role = 'super_admin', verified = 1, license_status = 'Verified' WHERE id = ?",
-      [row.id],
+      "UPDATE users SET role = 'super_admin', verified = 1, license_status = 'Verified' WHERE id = ? AND tenant_id = ?",
+      [row.id, PILOT_TENANT_ID],
     );
     row.role = 'super_admin';
     row.verified = 1;
@@ -1114,7 +1184,7 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
     await tx.execute(
       `UPDATE users
        SET first = ?, last = ?, phone = ?, license = ?, license_expiry = ?, license_file_name = ?, license_data_url = NULL, license_status = ?, gov_id_type = ?, gov_id_number = ?, gov_id_file_name = ?, verification_submitted_at = COALESCE(?, verification_submitted_at), privacy_consent_at = COALESCE(?, privacy_consent_at), dob = ?, address = ?, verified = ?
-       WHERE id = ?`,
+       WHERE id = ? AND tenant_id = ?`,
       [
         input.first,
         input.last,
@@ -1132,6 +1202,7 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
         input.address || null,
         nextVerified,
         currentUser.id,
+        PILOT_TENANT_ID,
       ],
     );
 
@@ -1160,7 +1231,8 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
       (cleanFileName || cleanLicenseDataUrl || cleanGovIdDataUrl || (cleanLicense && cleanLicense !== 'OWNER-ADMIN'))
     ) {
       const superAdmins = await tx.query<{ id: number }>(
-        "SELECT id FROM users WHERE role = 'super_admin'",
+        "SELECT id FROM users WHERE tenant_id = ? AND role = 'super_admin'",
+        [PILOT_TENANT_ID],
       );
       const roleTag = currentUser.role === 'admin' ? 'Car Owner' : 'Renter';
       for (const sa of superAdmins) {
@@ -1175,9 +1247,10 @@ export async function updateUserProfile(currentUser: User, rawInput: unknown): P
       }
     }
 
-    const updated = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
-      currentUser.id,
-    ]);
+    const updated = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [currentUser.id, PILOT_TENANT_ID],
+    );
     if (!updated) throw new HttpError(404, 'User record not found.');
     const [dto] = await attachDocumentFlags(tx, [mapUserRowToDTO(updated)]);
     return dto;
@@ -1205,9 +1278,10 @@ export async function changeUserPassword(
     throw new HttpError(400, pwError);
   }
   const db = await getDb();
-  const row = await db.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
-    currentUserId,
-  ]);
+  const row = await db.queryOne<UserRow>(
+    'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+    [currentUserId, PILOT_TENANT_ID],
+  );
   if (!row || !verifyPassword(parsed.data.currentPassword, row.password_hash)) {
     throw new HttpError(401, 'Current password is incorrect.');
   }
@@ -1215,9 +1289,10 @@ export async function changeUserPassword(
     throw new HttpError(400, 'New password cannot be the same as your current password.');
   }
   const nextHash = hashPassword(parsed.data.newPassword);
-  await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [
+  await db.execute('UPDATE users SET password_hash = ? WHERE id = ? AND tenant_id = ?', [
     nextHash,
     currentUserId,
+    PILOT_TENANT_ID,
   ]);
 }
 
@@ -1276,7 +1351,10 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
   return db.transaction(async (tx) => {
     let resolvedOwnerId = adminUser.id;
     if (adminUser.role === 'super_admin' && v.ownerId) {
-      const ownerRow = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [v.ownerId]);
+      const ownerRow = await tx.queryOne<UserRow>(
+        'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+        [v.ownerId, PILOT_TENANT_ID],
+      );
       if (!ownerRow) {
         throw new HttpError(404, 'Selected vehicle owner account was not found.');
       }
@@ -1285,12 +1363,12 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
 
     const dupPlate = v.id
       ? await tx.queryOne<{ id: number }>(
-          "SELECT id FROM vehicles WHERE REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
-          [compactPlate, v.id],
+          "SELECT id FROM vehicles WHERE tenant_id = ? AND REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? AND id <> ? LIMIT 1",
+          [PILOT_TENANT_ID, compactPlate, v.id],
         )
       : await tx.queryOne<{ id: number }>(
-          "SELECT id FROM vehicles WHERE REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? LIMIT 1",
-          [compactPlate],
+          "SELECT id FROM vehicles WHERE tenant_id = ? AND REPLACE(REPLACE(UPPER(TRIM(plate_number)), '-', ''), ' ', '') = ? LIMIT 1",
+          [PILOT_TENANT_ID, compactPlate],
         );
     if (dupPlate) {
       throw new HttpError(
@@ -1301,8 +1379,8 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
 
     if (v.id) {
       const existing = await tx.queryOne<VehicleRow>(
-        'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
-        [v.id],
+        'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? FOR UPDATE',
+        [v.id, PILOT_TENANT_ID],
       );
       if (!existing) throw new HttpError(404, 'Vehicle not found.');
       if (adminUser.role !== 'super_admin' && Number(existing.owner_id) !== adminUser.id) {
@@ -1317,7 +1395,7 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
       await tx.execute(
         `UPDATE vehicles
          SET owner_id = ?, brand = ?, model = ?, year = ?, type = ?, color = ?, plate_number = ?, seats = ?, trans = ?, fuel = ?, rate = ?, available = ?, hub = ?, description = ?, with_driver_available = ?, driver_rate = ?, blocked_dates_json = ?, image_url = ?, gallery_side = ?, gallery_rear = ?, gallery_interior = ?
-         WHERE id = ?`,
+         WHERE id = ? AND tenant_id = ?`,
         [
           nextOwnerId,
           v.brand,
@@ -1341,18 +1419,23 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
           rearImg,
           interiorImg,
           v.id,
+          PILOT_TENANT_ID,
         ],
       );
-      const updated = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [v.id]);
+      const updated = await tx.queryOne<VehicleRow>(
+        'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+        [v.id, PILOT_TENANT_ID],
+      );
       if (!updated) throw new HttpError(404, 'Vehicle not found.');
       return mapVehicleRow(updated);
     }
 
     const res = await tx.execute(
       `INSERT INTO vehicles
-       (owner_id, brand, model, year, type, color, plate_number, seats, trans, fuel, rate, rating, available, hub, description, with_driver_available, driver_rate, blocked_dates_json, image_url, gallery_side, gallery_rear, gallery_interior)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (tenant_id, owner_id, brand, model, year, type, color, plate_number, seats, trans, fuel, rate, rating, available, hub, description, with_driver_available, driver_rate, blocked_dates_json, image_url, gallery_side, gallery_rear, gallery_interior)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 5.0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        PILOT_TENANT_ID,
         resolvedOwnerId,
         v.brand,
         v.model,
@@ -1376,9 +1459,10 @@ export async function saveVehicle(adminUser: User, rawInput: unknown): Promise<V
         interiorImg,
       ],
     );
-    const created = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      res.insertId,
-    ]);
+    const created = await tx.queryOne<VehicleRow>(
+      'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+      [res.insertId, PILOT_TENANT_ID],
+    );
     if (!created) throw new HttpError(500, 'Failed to retrieve created vehicle.');
     return mapVehicleRow(created);
   });
@@ -1393,19 +1477,24 @@ export async function toggleVehicleAvailability(
   }
   assertOwnerLtoVerified(adminUser);
   const db = await getDb();
-  const row = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [vehicleId]);
+  const row = await db.queryOne<VehicleRow>(
+    'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+    [vehicleId, PILOT_TENANT_ID],
+  );
   if (!row) throw new HttpError(404, 'Vehicle not found.');
   if (adminUser.role !== 'super_admin' && Number(row.owner_id) !== adminUser.id) {
     throw new HttpError(403, 'You can only update availability for vehicles added by your own account.');
   }
   const nextAvail = row.available === 'Available' ? 'Unavailable' : 'Available';
-  await db.execute('UPDATE vehicles SET available = ? WHERE id = ?', [
+  await db.execute('UPDATE vehicles SET available = ? WHERE id = ? AND tenant_id = ?', [
     nextAvail,
     vehicleId,
+    PILOT_TENANT_ID,
   ]);
-  const updated = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-    vehicleId,
-  ]);
+  const updated = await db.queryOne<VehicleRow>(
+    'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+    [vehicleId, PILOT_TENANT_ID],
+  );
   return mapVehicleRow(updated!);
 }
 
@@ -1417,20 +1506,29 @@ export async function deleteVehicle(adminUser: User, vehicleId: number): Promise
   const db = await getDb();
   await db.transaction(async (tx) => {
     const existing = await tx.queryOne<VehicleRow>(
-      'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
-      [vehicleId],
+      'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [vehicleId, PILOT_TENANT_ID],
     );
     if (!existing) throw new HttpError(404, 'Vehicle not found.');
     if (adminUser.role !== 'super_admin' && Number(existing.owner_id) !== adminUser.id) {
       throw new HttpError(403, 'You can only delete vehicles added by your own account.');
     }
-    await tx.execute('DELETE FROM feedbacks WHERE vehicle_id = ?', [vehicleId]);
+    await tx.execute('DELETE FROM feedbacks WHERE vehicle_id = ? AND tenant_id = ?', [
+      vehicleId,
+      PILOT_TENANT_ID,
+    ]);
     await tx.execute(
-      'DELETE FROM payments WHERE res_id IN (SELECT id FROM reservations WHERE vehicle_id = ?)',
-      [vehicleId],
+      'DELETE FROM payments WHERE tenant_id = ? AND res_id IN (SELECT id FROM reservations WHERE vehicle_id = ? AND tenant_id = ?)',
+      [PILOT_TENANT_ID, vehicleId, PILOT_TENANT_ID],
     );
-    await tx.execute('DELETE FROM reservations WHERE vehicle_id = ?', [vehicleId]);
-    await tx.execute('DELETE FROM vehicles WHERE id = ?', [vehicleId]);
+    await tx.execute('DELETE FROM reservations WHERE vehicle_id = ? AND tenant_id = ?', [
+      vehicleId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM vehicles WHERE id = ? AND tenant_id = ?', [
+      vehicleId,
+      PILOT_TENANT_ID,
+    ]);
   });
 }
 
@@ -1445,8 +1543,8 @@ async function assertNoVehicleDateConflict(
   },
 ): Promise<VehicleRow> {
   const vehicle = await tx.queryOne<VehicleRow>(
-    'SELECT * FROM vehicles WHERE id = ? FOR UPDATE',
-    [opts.vehicleId],
+    'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ? FOR UPDATE',
+    [opts.vehicleId, PILOT_TENANT_ID],
   );
   if (!vehicle) {
     throw new HttpError(404, 'Selected vehicle could not be found.');
@@ -1468,21 +1566,23 @@ async function assertNoVehicleDateConflict(
 
   const conflictSql = opts.excludeReservationId
     ? `SELECT id FROM reservations
-       WHERE vehicle_id = ?
+       WHERE tenant_id = ?
+         AND vehicle_id = ?
          AND id <> ?
          AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
          AND start_date <= ?
          AND end_date >= ?
        LIMIT 1`
     : `SELECT id FROM reservations
-       WHERE vehicle_id = ?
+       WHERE tenant_id = ?
+         AND vehicle_id = ?
          AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
          AND start_date <= ?
          AND end_date >= ?
        LIMIT 1`;
   const conflictParams = opts.excludeReservationId
-    ? [opts.vehicleId, opts.excludeReservationId, opts.end, opts.start]
-    : [opts.vehicleId, opts.end, opts.start];
+    ? [PILOT_TENANT_ID, opts.vehicleId, opts.excludeReservationId, opts.end, opts.start]
+    : [PILOT_TENANT_ID, opts.vehicleId, opts.end, opts.start];
 
   const conflict = await tx.queryOne<{ id: number }>(conflictSql, conflictParams);
   if (conflict) {
@@ -1499,7 +1599,7 @@ const createReservationSchema = z.object({
   vehicleId: z.number().int().positive(),
   start: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid pick-up date.'),
   end: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Invalid return date.'),
-  pickupHub: z.string().trim().min(1).max(140),
+  pickupHub: z.string().trim().min(1).max(140).optional(),
   withDriver: z.boolean().default(false),
   note: z.string().trim().max(800).default(''),
 });
@@ -1540,54 +1640,70 @@ export async function createReservation(
 
   const db = await getDb();
 
-  return db.transaction(async (tx) => {
-    const vehicle = await assertNoVehicleDateConflict(tx, {
-      vehicleId: input.vehicleId,
-      start: input.start,
-      end: input.end,
-      checkAvailability: true,
+  try {
+    return await db.transaction(async (tx) => {
+      const vehicle = await assertNoVehicleDateConflict(tx, {
+        vehicleId: input.vehicleId,
+        start: input.start,
+        end: input.end,
+        checkAvailability: true,
+      });
+
+      const pricing = calculateRentalPrice({
+        start: input.start,
+        end: input.end,
+        rate: Number(vehicle.rate),
+        driverRate: Number(vehicle.driver_rate),
+        withDriverAvailable: Boolean(vehicle.with_driver_available),
+        withDriver: input.withDriver,
+      });
+      const resolvedHub = input.pickupHub || vehicle.hub;
+
+      const ins = await tx.execute(
+        `INSERT INTO reservations
+         (tenant_id, user_id, vehicle_id, start_date, end_date, pickup_hub, with_driver, driver_fee_total, status, total, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
+        [
+          PILOT_TENANT_ID,
+          currentUser.id,
+          input.vehicleId,
+          input.start,
+          input.end,
+          resolvedHub,
+          pricing.useDriver ? 1 : 0,
+          pricing.driverFeeTotal,
+          pricing.total,
+          input.note,
+          today,
+        ],
+      );
+
+      const created = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ?',
+        [ins.insertId, PILOT_TENANT_ID],
+      );
+      if (!created) throw new HttpError(500, 'Failed to create reservation.');
+
+      await createNotification(tx, {
+        recipientRole: 'admin',
+        recipientUserId: Number(vehicle.owner_id),
+        title: `New booking request #${created.id}`,
+        message: `${currentUser.first} ${currentUser.last} requested ${vehicle.brand} ${vehicle.model} (${created.start_date} to ${created.end_date}).`,
+        kind: 'booking',
+        link: `/admin?tab=reservations&id=${created.id}`,
+      });
+
+      return mapReservationRow(created);
     });
-
-    const days = countDays(input.start, input.end);
-    const useDriver = Boolean(input.withDriver && vehicle.with_driver_available);
-    const driverFeeTotal = useDriver ? days * Number(vehicle.driver_rate) : 0;
-    const total = days * Number(vehicle.rate) + driverFeeTotal;
-
-    const ins = await tx.execute(
-      `INSERT INTO reservations
-       (user_id, vehicle_id, start_date, end_date, pickup_hub, with_driver, driver_fee_total, status, total, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?)`,
-      [
-        currentUser.id,
-        input.vehicleId,
-        input.start,
-        input.end,
-        input.pickupHub,
-        useDriver ? 1 : 0,
-        driverFeeTotal,
-        total,
-        input.note,
-        today,
-      ],
-    );
-
-    const created = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ?',
-      [ins.insertId],
-    );
-    if (!created) throw new HttpError(500, 'Failed to create reservation.');
-
-    await createNotification(tx, {
-      recipientRole: 'admin',
-      recipientUserId: Number(vehicle.owner_id),
-      title: `New booking request #${created.id}`,
-      message: `${currentUser.first} ${currentUser.last} requested ${vehicle.brand} ${vehicle.model} (${created.start_date} to ${created.end_date}).`,
-      kind: 'booking',
-      link: `/admin?tab=reservations&id=${created.id}`,
-    });
-
-    return mapReservationRow(created);
-  });
+  } catch (err) {
+    if (isOverlapConstraintError(err)) {
+      throw new HttpError(
+        409,
+        'Selected dates overlap with another active reservation for this vehicle. Please pick another range.',
+      );
+    }
+    throw err;
+  }
 }
 
 const reservationActionSchema = z.object({
@@ -1617,306 +1733,319 @@ export async function updateReservationStatus(
   const { id, status, adminNote, rejectionReason, cancellationReason } = parsed.data;
   const db = await getDb();
 
-  return db.transaction(async (tx) => {
-    const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [id],
-    );
-    if (!resRow) throw new HttpError(404, 'Reservation not found.');
+  try {
+    return await db.transaction(async (tx) => {
+      const resRow = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+        [id, PILOT_TENANT_ID],
+      );
+      if (!resRow) throw new HttpError(404, 'Reservation not found.');
 
-    const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      resRow.vehicle_id,
-    ]);
-    const isRenter = resRow.user_id === currentUser.id;
-    const isAuthorizedAdmin =
-      currentUser.role === 'super_admin' ||
-      (currentUser.role === 'admin' && veh !== null && Number(veh.owner_id) === currentUser.id);
-    const previousStatus = resRow.status as ReservationStatus;
+      const veh = await tx.queryOne<VehicleRow>(
+        'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+        [resRow.vehicle_id, PILOT_TENANT_ID],
+      );
+      const isRenter = resRow.user_id === currentUser.id;
+      const isAuthorizedAdmin =
+        currentUser.role === 'super_admin' ||
+        (currentUser.role === 'admin' && veh !== null && Number(veh.owner_id) === currentUser.id);
+      const previousStatus = resRow.status as ReservationStatus;
 
-    if (status === 'Cancel Requested') {
-      if (!isRenter && !isAuthorizedAdmin) {
-        throw new HttpError(403, 'Not authorized to request cancellation for this reservation.');
-      }
-      if (!isRenter && isAuthorizedAdmin) {
+      if (status === 'Cancel Requested') {
+        if (!isRenter && !isAuthorizedAdmin) {
+          throw new HttpError(403, 'Not authorized to request cancellation for this reservation.');
+        }
+        if (!isRenter && isAuthorizedAdmin) {
+          assertOwnerLtoVerified(currentUser);
+        }
+        if (!['Pending', 'Unconfirmed', 'Approved'].includes(previousStatus)) {
+          throw new HttpError(
+            409,
+            `Cannot request cancellation when reservation status is ${previousStatus}.`,
+          );
+        }
+      } else if (status === 'Cancelled') {
+        if (!isAuthorizedAdmin) {
+          throw new HttpError(
+            403,
+            isRenter
+              ? 'Direct cancellation is disabled. Please submit a cancellation request for car owner approval.'
+              : 'Only the car owner or Super Admin can approve this cancellation.',
+          );
+        }
         assertOwnerLtoVerified(currentUser);
-      }
-      if (!['Pending', 'Unconfirmed', 'Approved'].includes(previousStatus)) {
-        throw new HttpError(
-          409,
-          `Cannot request cancellation when reservation status is ${previousStatus}.`,
-        );
-      }
-    } else if (status === 'Cancelled') {
-      if (!isAuthorizedAdmin) {
-        throw new HttpError(
-          403,
-          isRenter
-            ? 'Direct cancellation is disabled. Please submit a cancellation request for car owner approval.'
-            : 'Only the car owner or Super Admin can approve this cancellation.',
-        );
-      }
-      assertOwnerLtoVerified(currentUser);
-      if (['Completed', 'Rejected', 'Cancelled'].includes(previousStatus)) {
-        throw new HttpError(409, `Reservation is already ${previousStatus.toLowerCase()}.`);
-      }
-    } else {
-      if (!isAuthorizedAdmin) {
-        throw new HttpError(
-          403,
-          'Only the owner who listed this vehicle or the Super Admin can manage its reservation.',
-        );
-      }
-      assertOwnerLtoVerified(currentUser);
-
-      const isDecliningCancelRequest =
-        previousStatus === 'Cancel Requested' &&
-        (status === 'Pending' || status === 'Approved');
-
-      if (status === 'Pending' && !isDecliningCancelRequest) {
-        throw new HttpError(409, 'Only pending cancellation requests can be restored to Pending.');
-      }
-
-      if (
-        (status === 'Approved' || status === 'Rejected') &&
-        previousStatus !== 'Pending' &&
-        previousStatus !== 'Unconfirmed' &&
-        !isDecliningCancelRequest
-      ) {
-        throw new HttpError(409, 'Decision has already been finalized for this reservation.');
-      }
-
-      if (status === 'Approved' || status === 'Ongoing') {
-        const pay = await tx.queryOne<PaymentRow>(
-          'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-          [id],
-        );
-        if (!pay || pay.status !== 'Verified') {
+        if (['Completed', 'Rejected', 'Cancelled'].includes(previousStatus)) {
+          throw new HttpError(409, `Reservation is already ${previousStatus.toLowerCase()}.`);
+        }
+      } else {
+        if (!isAuthorizedAdmin) {
           throw new HttpError(
-            409,
-            'Payment must be verified before approving or handing over this reservation.',
+            403,
+            'Only the owner who listed this vehicle or the Super Admin can manage its reservation.',
           );
         }
+        assertOwnerLtoVerified(currentUser);
+
+        const isDecliningCancelRequest =
+          previousStatus === 'Cancel Requested' &&
+          (status === 'Pending' || status === 'Approved');
+
+        if (status === 'Pending' && !isDecliningCancelRequest) {
+          throw new HttpError(409, 'Only pending cancellation requests can be restored to Pending.');
+        }
+
         if (
-          pay.gateway_provider &&
-          pay.gateway_provider !== 'manual' &&
-          !pay.webhook_verified
+          (status === 'Approved' || status === 'Rejected') &&
+          previousStatus !== 'Pending' &&
+          previousStatus !== 'Unconfirmed' &&
+          !isDecliningCancelRequest
         ) {
-          throw new HttpError(
-            409,
-            'Gateway payments can only be confirmed after a verified payment webhook.',
-          );
+          throw new HttpError(409, 'Decision has already been finalized for this reservation.');
         }
 
-        if (status === 'Ongoing') {
-          const renterRow = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
-            resRow.user_id,
-          ]);
-          if (!renterRow || renterRow.license_status !== 'Verified') {
+        if (status === 'Approved' || status === 'Ongoing') {
+          const pay = await tx.queryOne<PaymentRow>(
+            'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+            [id, PILOT_TENANT_ID],
+          );
+          if (!pay || pay.status !== 'Verified') {
             throw new HttpError(
               409,
-              'Vehicle handover blocked: the renter must have Verified driver verification status before pickup.',
+              'Payment must be verified before approving or handing over this reservation.',
             );
           }
-          const agreementRow = await tx.queryOne<{ id: number }>(
-            'SELECT id FROM rental_agreements WHERE reservation_id = ?',
-            [id],
-          );
-          if (!agreementRow) {
+          if (
+            pay.gateway_provider &&
+            pay.gateway_provider !== 'manual' &&
+            !pay.webhook_verified
+          ) {
             throw new HttpError(
               409,
-              'Vehicle handover blocked: the renter must e-sign the Rental Agreement before pickup.',
+              'Gateway payments can only be confirmed after a verified payment webhook.',
             );
           }
-          const checkoutInsp = await tx.queryOne<{ id: number }>(
-            "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND phase = 'checkout'",
-            [id],
+
+          if (status === 'Ongoing') {
+            const renterRow = await tx.queryOne<UserRow>(
+              'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+              [resRow.user_id, PILOT_TENANT_ID],
+            );
+            if (!renterRow || renterRow.license_status !== 'Verified') {
+              throw new HttpError(
+                409,
+                'Vehicle handover blocked: the renter must have Verified driver verification status before pickup.',
+              );
+            }
+            const agreementRow = await tx.queryOne<{ id: number }>(
+              'SELECT id FROM rental_agreements WHERE reservation_id = ? AND tenant_id = ?',
+              [id, PILOT_TENANT_ID],
+            );
+            if (!agreementRow) {
+              throw new HttpError(
+                409,
+                'Vehicle handover blocked: the renter must e-sign the Rental Agreement before pickup.',
+              );
+            }
+            const checkoutInsp = await tx.queryOne<{ id: number }>(
+              "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND tenant_id = ? AND phase = 'checkout'",
+              [id, PILOT_TENANT_ID],
+            );
+            if (!checkoutInsp) {
+              throw new HttpError(
+                409,
+                'Vehicle handover blocked: complete the staff Check-Out Inspection form before starting the rental.',
+              );
+            }
+          }
+
+          await assertNoVehicleDateConflict(tx, {
+            vehicleId: resRow.vehicle_id,
+            start: resRow.start_date,
+            end: resRow.end_date,
+            excludeReservationId: resRow.id,
+            checkAvailability: true,
+          });
+        } else if (status === 'Completed') {
+          const checkinInsp = await tx.queryOne<{ id: number }>(
+            "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND tenant_id = ? AND phase = 'checkin'",
+            [id, PILOT_TENANT_ID],
           );
-          if (!checkoutInsp) {
+          if (!checkinInsp) {
             throw new HttpError(
               409,
-              'Vehicle handover blocked: complete the staff Check-Out Inspection form before starting the rental.',
+              'Complete the staff Check-In Inspection form before closing this rental.',
+            );
+          }
+        } else if (isDecliningCancelRequest && status === 'Pending') {
+          const pay = await tx.queryOne<PaymentRow>(
+            'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+            [id, PILOT_TENANT_ID],
+          );
+          if (pay?.status === 'Verified') {
+            throw new HttpError(
+              409,
+              'Payment is already verified; restore this reservation to Approved instead.',
             );
           }
         }
+      }
 
-        await assertNoVehicleDateConflict(tx, {
-          vehicleId: resRow.vehicle_id,
-          start: resRow.start_date,
-          end: resRow.end_date,
-          excludeReservationId: resRow.id,
-          checkAvailability: true,
+      const cancelReasonText = (
+        cancellationReason ||
+        rejectionReason ||
+        resRow.rejection_reason ||
+        adminNote ||
+        (status === 'Cancel Requested' ? 'Cancellation requested by renter' : 'Cancelled by owner/admin')
+      ).trim();
+
+      const isRestoringCancel =
+        previousStatus === 'Cancel Requested' && (status === 'Pending' || status === 'Approved');
+
+      const nextRejectionReason =
+        status === 'Rejected'
+          ? (rejectionReason || adminNote || 'Declined by car owner').trim()
+          : status === 'Cancel Requested' || status === 'Cancelled'
+          ? cancelReasonText
+          : isRestoringCancel
+          ? null
+          : resRow.rejection_reason;
+
+      await tx.execute(
+        `UPDATE reservations
+         SET status = ?, admin_note = ?, rejection_reason = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [
+          status,
+          adminNote !== undefined ? adminNote : resRow.admin_note,
+          nextRejectionReason,
+          id,
+          PILOT_TENANT_ID,
+        ],
+      );
+
+      const vehicleLabel = veh ? `${veh.brand} ${veh.model}` : `Vehicle #${resRow.vehicle_id}`;
+
+      if (status === 'Cancel Requested') {
+        await createNotification(tx, {
+          recipientRole: 'admin',
+          recipientUserId: veh ? Number(veh.owner_id) : null,
+          title: `Cancellation requested (#${id})`,
+          message: `${currentUser.first} ${currentUser.last} requested to cancel ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}). Review and approve or decline in Reservations.`,
+          reason: cancelReasonText || undefined,
+          kind: 'info',
+          link: `/admin?tab=reservations&id=${id}`,
         });
-      } else if (status === 'Completed') {
-        const checkinInsp = await tx.queryOne<{ id: number }>(
-          "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND phase = 'checkin'",
-          [id],
-        );
-        if (!checkinInsp) {
-          throw new HttpError(
-            409,
-            'Complete the staff Check-In Inspection form before closing this rental.',
-          );
-        }
-      } else if (isDecliningCancelRequest && status === 'Pending') {
+      } else if (status === 'Cancelled') {
+        let refundAmount: number | undefined;
         const pay = await tx.queryOne<PaymentRow>(
-          'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-          [id],
+          'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+          [id, PILOT_TENANT_ID],
         );
-        if (pay?.status === 'Verified') {
-          throw new HttpError(
-            409,
-            'Payment is already verified; restore this reservation to Approved instead.',
+        if (pay && pay.status !== 'Refunded' && pay.status !== 'Rejected') {
+          const refundRef = `RFND-${String(pay.id).padStart(4, '0')}-${String(Date.now()).slice(-4)}`;
+          const today = getTodayISO();
+          refundAmount = Number(pay.amount);
+          await tx.execute(
+            `UPDATE payments
+             SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
+             WHERE id = ? AND tenant_id = ?`,
+            [cancelReasonText, refundAmount, refundRef, today, pay.id, PILOT_TENANT_ID],
           );
         }
-      }
-    }
 
-    const cancelReasonText = (
-      cancellationReason ||
-      rejectionReason ||
-      resRow.rejection_reason ||
-      adminNote ||
-      (status === 'Cancel Requested' ? 'Cancellation requested by renter' : 'Cancelled by owner/admin')
-    ).trim();
-
-    const isRestoringCancel =
-      previousStatus === 'Cancel Requested' && (status === 'Pending' || status === 'Approved');
-
-    const nextRejectionReason =
-      status === 'Rejected'
-        ? (rejectionReason || adminNote || 'Declined by car owner').trim()
-        : status === 'Cancel Requested' || status === 'Cancelled'
-        ? cancelReasonText
-        : isRestoringCancel
-        ? null
-        : resRow.rejection_reason;
-
-    await tx.execute(
-      `UPDATE reservations
-       SET status = ?, admin_note = ?, rejection_reason = ?
-       WHERE id = ?`,
-      [
-        status,
-        adminNote !== undefined ? adminNote : resRow.admin_note,
-        nextRejectionReason,
-        id,
-      ],
-    );
-
-    const vehicleLabel = veh ? `${veh.brand} ${veh.model}` : `Vehicle #${resRow.vehicle_id}`;
-
-    if (status === 'Cancel Requested') {
-      await createNotification(tx, {
-        recipientRole: 'admin',
-        recipientUserId: veh ? Number(veh.owner_id) : null,
-        title: `Cancellation requested (#${id})`,
-        message: `${currentUser.first} ${currentUser.last} requested to cancel ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}). Review and approve or decline in Reservations.`,
-        reason: cancelReasonText || undefined,
-        kind: 'info',
-        link: `/admin?tab=reservations&id=${id}`,
-      });
-    } else if (status === 'Cancelled') {
-      let refundAmount: number | undefined;
-      const pay = await tx.queryOne<PaymentRow>(
-        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-        [id],
-      );
-      if (pay && pay.status !== 'Refunded' && pay.status !== 'Rejected') {
-        const refundRef = `RFND-${String(pay.id).padStart(4, '0')}-${String(Date.now()).slice(-4)}`;
-        const today = getTodayISO();
-        refundAmount = Number(pay.amount);
-        await tx.execute(
-          `UPDATE payments
-           SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
-           WHERE id = ?`,
-          [cancelReasonText, refundAmount, refundRef, today, pay.id],
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: resRow.user_id,
+          title:
+            previousStatus === 'Cancel Requested'
+              ? `Cancellation request #${id} approved`
+              : `Reservation #${id} cancelled`,
+          message: refundAmount
+            ? `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was approved and an automatic refund reference was logged.`
+            : `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) has been approved.`,
+          reason: cancelReasonText || undefined,
+          refundAmount,
+          kind: refundAmount ? 'refunded' : 'info',
+          link: `/bookings?receipt=${id}`,
+        });
+      } else if (isRestoringCancel) {
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: resRow.user_id,
+          title: `Cancellation request #${id} declined`,
+          message: `Your cancellation request for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined. Your reservation remains ${status}.`,
+          reason: adminNote?.trim() || undefined,
+          kind: 'info',
+          link: `/bookings?receipt=${id}`,
+        });
+      } else if (status === 'Rejected') {
+        let refundAmount: number | undefined;
+        const pay = await tx.queryOne<PaymentRow>(
+          'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+          [id, PILOT_TENANT_ID],
         );
+        if (pay && pay.status !== 'Refunded') {
+          const refundRef = `RFND-${String(pay.id).padStart(4, '0')}-${String(Date.now()).slice(-4)}`;
+          const today = getTodayISO();
+          refundAmount = Number(pay.amount);
+          await tx.execute(
+            `UPDATE payments
+             SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
+             WHERE id = ? AND tenant_id = ?`,
+            [nextRejectionReason, refundAmount, refundRef, today, pay.id, PILOT_TENANT_ID],
+          );
+        }
+
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: resRow.user_id,
+          title: `Reservation #${id} rejected`,
+          message: refundAmount
+            ? `Your booking for ${vehicleLabel} was declined. An automatic full refund has been logged.`
+            : `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined.`,
+          reason: nextRejectionReason || undefined,
+          refundAmount,
+          kind: 'rejected',
+          link: `/bookings?receipt=${id}`,
+        });
+      } else if (status === 'Approved') {
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: resRow.user_id,
+          title: `Reservation #${id} approved`,
+          message: `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) is approved. View your receipt in My bookings.`,
+          kind: 'approved',
+          link: `/bookings?receipt=${id}`,
+        });
+      } else if (status === 'Ongoing' || status === 'Completed') {
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: resRow.user_id,
+          title: `Reservation #${id} ${status.toLowerCase()}`,
+          message:
+            status === 'Completed'
+              ? `Your trip with ${vehicleLabel} is marked Completed. You can now rate the vehicle in My bookings.`
+              : `Your rental with ${vehicleLabel} is now Ongoing.`,
+          kind: 'approved',
+          link: `/bookings?receipt=${id}`,
+        });
       }
 
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: resRow.user_id,
-        title:
-          previousStatus === 'Cancel Requested'
-            ? `Cancellation request #${id} approved`
-            : `Reservation #${id} cancelled`,
-        message: refundAmount
-          ? `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was approved and an automatic refund reference was logged.`
-          : `Your cancellation for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) has been approved.`,
-        reason: cancelReasonText || undefined,
-        refundAmount,
-        kind: refundAmount ? 'refunded' : 'info',
-        link: `/bookings?receipt=${id}`,
-      });
-    } else if (isRestoringCancel) {
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: resRow.user_id,
-        title: `Cancellation request #${id} declined`,
-        message: `Your cancellation request for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined. Your reservation remains ${status}.`,
-        reason: adminNote?.trim() || undefined,
-        kind: 'info',
-        link: `/bookings?receipt=${id}`,
-      });
-    } else if (status === 'Rejected') {
-      let refundAmount: number | undefined;
-      const pay = await tx.queryOne<PaymentRow>(
-        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-        [id],
+      const updated = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ?',
+        [id, PILOT_TENANT_ID],
       );
-      if (pay && pay.status !== 'Refunded') {
-        const refundRef = `RFND-${String(pay.id).padStart(4, '0')}-${String(Date.now()).slice(-4)}`;
-        const today = getTodayISO();
-        refundAmount = Number(pay.amount);
-        await tx.execute(
-          `UPDATE payments
-           SET status = 'Refunded', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
-           WHERE id = ?`,
-          [nextRejectionReason, refundAmount, refundRef, today, pay.id],
-        );
-      }
-
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: resRow.user_id,
-        title: `Reservation #${id} rejected`,
-        message: refundAmount
-          ? `Your booking for ${vehicleLabel} was declined. An automatic full refund has been logged.`
-          : `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) was declined.`,
-        reason: nextRejectionReason || undefined,
-        refundAmount,
-        kind: 'rejected',
-        link: `/bookings?receipt=${id}`,
-      });
-    } else if (status === 'Approved') {
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: resRow.user_id,
-        title: `Reservation #${id} approved`,
-        message: `Your booking for ${vehicleLabel} (${resRow.start_date} to ${resRow.end_date}) is approved. View your receipt in My bookings.`,
-        kind: 'approved',
-        link: `/bookings?receipt=${id}`,
-      });
-    } else if (status === 'Ongoing' || status === 'Completed') {
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: resRow.user_id,
-        title: `Reservation #${id} ${status.toLowerCase()}`,
-        message:
-          status === 'Completed'
-            ? `Your trip with ${vehicleLabel} is marked Completed. You can now rate the vehicle in My bookings.`
-            : `Your rental with ${vehicleLabel} is now Ongoing.`,
-        kind: 'approved',
-        link: `/bookings?receipt=${id}`,
-      });
+      return mapReservationRow(updated!);
+    });
+  } catch (err) {
+    if (isOverlapConstraintError(err)) {
+      throw new HttpError(
+        409,
+        'Selected dates overlap with another active reservation for this vehicle. Please pick another range.',
+      );
     }
-
-    const updated = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ?',
-      [id],
-    );
-    return mapReservationRow(updated!);
-  });
+    throw err;
+  }
 }
 
 const superAdminEditReservationSchema = z.object({
@@ -1936,7 +2065,6 @@ const superAdminEditReservationSchema = z.object({
     'Cancel Requested',
     'Cancelled',
   ]),
-  total: z.number().int().min(0).max(50_000_000).optional(),
   note: z.string().trim().max(800).optional(),
   adminNote: z.string().trim().max(800).optional().nullable(),
   rejectionReason: z.string().trim().max(500).optional().nullable(),
@@ -1959,87 +2087,100 @@ export async function superAdminUpdateReservation(
   }
 
   const db = await getDb();
-  return db.transaction(async (tx) => {
-    const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [input.id],
-    );
-    if (!resRow) throw new HttpError(404, 'Reservation not found.');
-
-    const targetVehicleId = input.vehicleId ?? resRow.vehicle_id;
-    const isActiveTarget = (ACTIVE_RESERVATION_STATUSES as readonly string[]).includes(
-      input.status,
-    );
-
-    if (
-      (input.status === 'Approved' || input.status === 'Ongoing') &&
-      resRow.status !== 'Approved' &&
-      resRow.status !== 'Ongoing'
-    ) {
-      const pay = await tx.queryOne<PaymentRow>(
-        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-        [input.id],
+  try {
+    return await db.transaction(async (tx) => {
+      const resRow = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+        [input.id, PILOT_TENANT_ID],
       );
-      if (!pay || pay.status !== 'Verified') {
-        throw new HttpError(
-          409,
-          'Payment must be verified before setting a reservation to Approved or Ongoing.',
-        );
-      }
-    }
+      if (!resRow) throw new HttpError(404, 'Reservation not found.');
 
-    let veh: VehicleRow | null = null;
-    if (isActiveTarget) {
-      veh = await assertNoVehicleDateConflict(tx, {
-        vehicleId: targetVehicleId,
+      const targetVehicleId = input.vehicleId ?? resRow.vehicle_id;
+      const isActiveTarget = (ACTIVE_RESERVATION_STATUSES as readonly string[]).includes(
+        input.status,
+      );
+
+      if (
+        (input.status === 'Approved' || input.status === 'Ongoing') &&
+        resRow.status !== 'Approved' &&
+        resRow.status !== 'Ongoing'
+      ) {
+        const pay = await tx.queryOne<PaymentRow>(
+          'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+          [input.id, PILOT_TENANT_ID],
+        );
+        if (!pay || pay.status !== 'Verified') {
+          throw new HttpError(
+            409,
+            'Payment must be verified before setting a reservation to Approved or Ongoing.',
+          );
+        }
+      }
+
+      let veh: VehicleRow | null = null;
+      if (isActiveTarget) {
+        veh = await assertNoVehicleDateConflict(tx, {
+          vehicleId: targetVehicleId,
+          start: input.start,
+          end: input.end,
+          excludeReservationId: input.id,
+          checkAvailability: false,
+        });
+      } else {
+        veh = await tx.queryOne<VehicleRow>(
+          'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+          [targetVehicleId, PILOT_TENANT_ID],
+        );
+        if (!veh) throw new HttpError(404, 'Selected vehicle could not be found.');
+      }
+
+      const pricing = calculateRentalPrice({
         start: input.start,
         end: input.end,
-        excludeReservationId: input.id,
-        checkAvailability: false,
+        rate: Number(veh.rate),
+        driverRate: Number(veh.driver_rate),
+        withDriverAvailable: Boolean(veh.with_driver_available),
+        withDriver: input.withDriver,
       });
-    } else {
-      veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-        targetVehicleId,
-      ]);
-      if (!veh) throw new HttpError(404, 'Selected vehicle could not be found.');
+
+      await tx.execute(
+        `UPDATE reservations
+         SET vehicle_id = ?, start_date = ?, end_date = ?, pickup_hub = ?, with_driver = ?, driver_fee_total = ?, status = ?, total = ?, note = ?, admin_note = ?, rejection_reason = ?
+         WHERE id = ? AND tenant_id = ?`,
+        [
+          targetVehicleId,
+          input.start,
+          input.end,
+          input.pickupHub,
+          pricing.useDriver ? 1 : 0,
+          pricing.driverFeeTotal,
+          input.status,
+          pricing.total,
+          input.note !== undefined ? input.note : resRow.note,
+          input.adminNote !== undefined ? input.adminNote || null : resRow.admin_note,
+          input.rejectionReason !== undefined
+            ? input.rejectionReason || null
+            : resRow.rejection_reason,
+          input.id,
+          PILOT_TENANT_ID,
+        ],
+      );
+
+      const updated = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ?',
+        [input.id, PILOT_TENANT_ID],
+      );
+      return mapReservationRow(updated!);
+    });
+  } catch (err) {
+    if (isOverlapConstraintError(err)) {
+      throw new HttpError(
+        409,
+        'Selected dates overlap with another active reservation for this vehicle. Please pick another range.',
+      );
     }
-
-    const days = countDays(input.start, input.end);
-    const useDriver = Boolean(input.withDriver && veh.with_driver_available);
-    const driverFeeTotal = useDriver ? days * Number(veh.driver_rate) : 0;
-    const computedTotal =
-      input.total !== undefined
-        ? input.total
-        : days * Number(veh.rate) + driverFeeTotal;
-
-    await tx.execute(
-      `UPDATE reservations
-       SET vehicle_id = ?, start_date = ?, end_date = ?, pickup_hub = ?, with_driver = ?, driver_fee_total = ?, status = ?, total = ?, note = ?, admin_note = ?, rejection_reason = ?
-       WHERE id = ?`,
-      [
-        targetVehicleId,
-        input.start,
-        input.end,
-        input.pickupHub,
-        useDriver ? 1 : 0,
-        driverFeeTotal,
-        input.status,
-        computedTotal,
-        input.note !== undefined ? input.note : resRow.note,
-        input.adminNote !== undefined ? input.adminNote || null : resRow.admin_note,
-        input.rejectionReason !== undefined
-          ? input.rejectionReason || null
-          : resRow.rejection_reason,
-        input.id,
-      ],
-    );
-
-    const updated = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ?',
-      [input.id],
-    );
-    return mapReservationRow(updated!);
-  });
+    throw err;
+  }
 }
 
 export async function deleteReservation(
@@ -2052,13 +2193,30 @@ export async function deleteReservation(
   const db = await getDb();
   await db.transaction(async (tx) => {
     const existing = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [reservationId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [reservationId, PILOT_TENANT_ID],
     );
     if (!existing) throw new HttpError(404, 'Reservation not found.');
-    await tx.execute('DELETE FROM feedbacks WHERE reservation_id = ?', [reservationId]);
-    await tx.execute('DELETE FROM payments WHERE res_id = ?', [reservationId]);
-    await tx.execute('DELETE FROM reservations WHERE id = ?', [reservationId]);
+    await tx.execute('DELETE FROM vehicle_inspections WHERE reservation_id = ? AND tenant_id = ?', [
+      reservationId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM rental_agreements WHERE reservation_id = ? AND tenant_id = ?', [
+      reservationId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM feedbacks WHERE reservation_id = ? AND tenant_id = ?', [
+      reservationId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM payments WHERE res_id = ? AND tenant_id = ?', [
+      reservationId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM reservations WHERE id = ? AND tenant_id = ?', [
+      reservationId,
+      PILOT_TENANT_ID,
+    ]);
   });
 }
 
@@ -2117,8 +2275,8 @@ export async function submitPayment(
 
   return db.transaction(async (tx) => {
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [input.resId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [input.resId, PILOT_TENANT_ID],
     );
     if (!resRow) throw new HttpError(404, 'Reservation could not be found.');
     if (resRow.user_id !== currentUser.id && !isAdminRole(currentUser.role)) {
@@ -2149,8 +2307,8 @@ export async function submitPayment(
     });
 
     const existing = await tx.queryOne<PaymentRow>(
-      'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-      [input.resId],
+      'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+      [input.resId, PILOT_TENANT_ID],
     );
     if (existing?.status === 'Verified') {
       throw new HttpError(409, 'Payment for this reservation has already been verified.');
@@ -2161,7 +2319,7 @@ export async function submitPayment(
       await tx.execute(
         `UPDATE payments
          SET method = ?, account_name = ?, account_number = ?, ref_code = ?, amount = ?, status = 'Pending', proof_name = ?, proof_data_url = ?, rejection_reason = NULL, refund_status = 'None', refund_amount = NULL, refund_ref = NULL, refunded_at = NULL, submitted_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND tenant_id = ?`,
         [
           input.method,
           input.accountName,
@@ -2172,15 +2330,17 @@ export async function submitPayment(
           cleanProofUrl || existing.proof_data_url || null,
           today,
           existing.id,
+          PILOT_TENANT_ID,
         ],
       );
       payId = existing.id;
     } else {
       const ins = await tx.execute(
         `INSERT INTO payments
-         (res_id, user_id, method, account_name, account_number, ref_code, amount, status, proof_name, proof_data_url, refund_status, submitted_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, 'None', ?)`,
+         (tenant_id, res_id, user_id, method, account_name, account_number, ref_code, amount, status, proof_name, proof_data_url, refund_status, submitted_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, 'None', ?)`,
         [
+          PILOT_TENANT_ID,
           input.resId,
           resRow.user_id,
           input.method,
@@ -2214,7 +2374,10 @@ export async function submitPayment(
       link: `/admin?tab=payments&id=${payId}`,
     });
 
-    const saved = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [payId]);
+    const saved = await tx.queryOne<PaymentRow>(
+      'SELECT * FROM payments WHERE id = ? AND tenant_id = ?',
+      [payId, PILOT_TENANT_ID],
+    );
     return mapPaymentRow(saved!);
   });
 }
@@ -2244,10 +2407,10 @@ export async function updatePaymentStatus(
     const pay = await tx.queryOne<PaymentRow & { vehicle_owner_id: number }>(
       `SELECT p.*, v.owner_id AS vehicle_owner_id
        FROM payments p
-       INNER JOIN reservations r ON r.id = p.res_id
-       INNER JOIN vehicles v ON v.id = r.vehicle_id
-       WHERE p.id = ? FOR UPDATE`,
-      [id],
+       INNER JOIN reservations r ON r.id = p.res_id AND r.tenant_id = p.tenant_id
+       INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = p.tenant_id
+       WHERE p.id = ? AND p.tenant_id = ? FOR UPDATE`,
+      [id, PILOT_TENANT_ID],
     );
     if (!pay) throw new HttpError(404, 'Payment record not found.');
     if (adminUser.role !== 'super_admin' && Number(pay.vehicle_owner_id) !== adminUser.id) {
@@ -2262,8 +2425,8 @@ export async function updatePaymentStatus(
 
     if (status === 'Verified') {
       const resRow = await tx.queryOne<ReservationRow>(
-        'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-        [pay.res_id],
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+        [pay.res_id, PILOT_TENANT_ID],
       );
       if (!resRow) throw new HttpError(404, 'Linked reservation not found.');
       if (['Rejected', 'Cancelled'].includes(resRow.status)) {
@@ -2280,7 +2443,10 @@ export async function updatePaymentStatus(
         checkAvailability: true,
       });
 
-      await tx.execute("UPDATE payments SET status = 'Verified' WHERE id = ?", [id]);
+      await tx.execute("UPDATE payments SET status = 'Verified' WHERE id = ? AND tenant_id = ?", [
+        id,
+        PILOT_TENANT_ID,
+      ]);
       await createNotification(tx, {
         recipientRole: 'customer',
         recipientUserId: pay.user_id,
@@ -2297,8 +2463,8 @@ export async function updatePaymentStatus(
       await tx.execute(
         `UPDATE payments
          SET status = 'Rejected', rejection_reason = ?, refund_status = 'Refunded', refund_amount = ?, refund_ref = ?, refunded_at = ?
-         WHERE id = ?`,
-        [cleanReason, pay.amount, refundRef, today, id],
+         WHERE id = ? AND tenant_id = ?`,
+        [cleanReason, pay.amount, refundRef, today, id, PILOT_TENANT_ID],
       );
       await createNotification(tx, {
         recipientRole: 'customer',
@@ -2312,7 +2478,10 @@ export async function updatePaymentStatus(
       });
     }
 
-    const updated = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [id]);
+    const updated = await tx.queryOne<PaymentRow>(
+      'SELECT * FROM payments WHERE id = ? AND tenant_id = ?',
+      [id, PILOT_TENANT_ID],
+    );
     return mapPaymentRow(updated!);
   });
 }
@@ -2353,14 +2522,14 @@ export async function superAdminUpdatePayment(
 
   return db.transaction(async (tx) => {
     const existing = await tx.queryOne<PaymentRow>(
-      'SELECT * FROM payments WHERE id = ? FOR UPDATE',
-      [input.id],
+      'SELECT * FROM payments WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [input.id, PILOT_TENANT_ID],
     );
     if (!existing) throw new HttpError(404, 'Payment record not found.');
 
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [existing.res_id],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [existing.res_id, PILOT_TENANT_ID],
     );
     if (input.status === 'Verified' && resRow) {
       if (['Rejected', 'Cancelled'].includes(resRow.status)) {
@@ -2386,7 +2555,7 @@ export async function superAdminUpdatePayment(
     await tx.execute(
       `UPDATE payments
        SET method = ?, account_name = ?, account_number = ?, ref_code = ?, amount = ?, status = ?, rejection_reason = ?, refund_status = ?, refund_amount = ?, refund_ref = ?, refunded_at = ?
-       WHERE id = ?`,
+       WHERE id = ? AND tenant_id = ?`,
       [
         input.method,
         input.accountName,
@@ -2406,12 +2575,14 @@ export async function superAdminUpdatePayment(
           : null,
         nextRefundedAt,
         input.id,
+        PILOT_TENANT_ID,
       ],
     );
 
-    const updated = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [
-      input.id,
-    ]);
+    const updated = await tx.queryOne<PaymentRow>(
+      'SELECT * FROM payments WHERE id = ? AND tenant_id = ?',
+      [input.id, PILOT_TENANT_ID],
+    );
     return mapPaymentRow(updated!);
   });
 }
@@ -2424,7 +2595,10 @@ export async function deletePayment(
     throw new HttpError(403, 'Super Admin authority required to delete payments.');
   }
   const db = await getDb();
-  const res = await db.execute('DELETE FROM payments WHERE id = ?', [paymentId]);
+  const res = await db.execute('DELETE FROM payments WHERE id = ? AND tenant_id = ?', [
+    paymentId,
+    PILOT_TENANT_ID,
+  ]);
   if (res.affectedRows === 0) {
     throw new HttpError(404, 'Payment record not found.');
   }
@@ -2432,16 +2606,17 @@ export async function deletePayment(
 
 async function recalculateVehicleRating(tx: TxClient, vehicleId: number): Promise<void> {
   const avgRow = await tx.queryOne<{ avg_rating: number | null }>(
-    'SELECT AVG(rating) AS avg_rating FROM feedbacks WHERE vehicle_id = ?',
-    [vehicleId],
+    'SELECT AVG(rating) AS avg_rating FROM feedbacks WHERE vehicle_id = ? AND tenant_id = ?',
+    [vehicleId, PILOT_TENANT_ID],
   );
   const nextRating =
     avgRow?.avg_rating !== null && avgRow?.avg_rating !== undefined
       ? Number(Number(avgRow.avg_rating).toFixed(1))
       : 5.0;
-  await tx.execute('UPDATE vehicles SET rating = ? WHERE id = ?', [
+  await tx.execute('UPDATE vehicles SET rating = ? WHERE id = ? AND tenant_id = ?', [
     nextRating,
     vehicleId,
+    PILOT_TENANT_ID,
   ]);
 }
 
@@ -2462,8 +2637,8 @@ export async function submitFeedback(currentUser: User, rawInput: unknown): Prom
 
   return db.transaction(async (tx) => {
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [reservationId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [reservationId, PILOT_TENANT_ID],
     );
     if (!resRow) throw new HttpError(404, 'Reservation not found.');
     if (resRow.user_id !== currentUser.id) {
@@ -2473,8 +2648,8 @@ export async function submitFeedback(currentUser: User, rawInput: unknown): Prom
       throw new HttpError(409, 'Only completed reservations can be reviewed.');
     }
     const existing = await tx.queryOne<{ id: number }>(
-      'SELECT id FROM feedbacks WHERE reservation_id = ?',
-      [reservationId],
+      'SELECT id FROM feedbacks WHERE reservation_id = ? AND tenant_id = ?',
+      [reservationId, PILOT_TENANT_ID],
     );
     if (existing) {
       throw new HttpError(409, 'A review has already been submitted for this trip.');
@@ -2484,9 +2659,10 @@ export async function submitFeedback(currentUser: User, rawInput: unknown): Prom
     const today = getTodayISO();
     const ins = await tx.execute(
       `INSERT INTO feedbacks
-       (reservation_id, vehicle_id, user_id, user_name, rating, driver_rating, comment, review_date, with_driver)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (tenant_id, reservation_id, vehicle_id, user_id, user_name, rating, driver_rating, comment, review_date, with_driver)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
+        PILOT_TENANT_ID,
         reservationId,
         resRow.vehicle_id,
         currentUser.id,
@@ -2501,9 +2677,10 @@ export async function submitFeedback(currentUser: User, rawInput: unknown): Prom
 
     await recalculateVehicleRating(tx, resRow.vehicle_id);
 
-    const created = await tx.queryOne<FeedbackRow>('SELECT * FROM feedbacks WHERE id = ?', [
-      ins.insertId,
-    ]);
+    const created = await tx.queryOne<FeedbackRow>(
+      'SELECT * FROM feedbacks WHERE id = ? AND tenant_id = ?',
+      [ins.insertId, PILOT_TENANT_ID],
+    );
     return mapFeedbackRow(created!);
   });
 }
@@ -2531,24 +2708,26 @@ export async function superAdminUpdateFeedback(
 
   return db.transaction(async (tx) => {
     const existing = await tx.queryOne<FeedbackRow>(
-      'SELECT * FROM feedbacks WHERE id = ? FOR UPDATE',
-      [input.id],
+      'SELECT * FROM feedbacks WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [input.id, PILOT_TENANT_ID],
     );
     if (!existing) throw new HttpError(404, 'Review not found.');
 
     await tx.execute(
-      'UPDATE feedbacks SET rating = ?, driver_rating = ?, comment = ? WHERE id = ?',
+      'UPDATE feedbacks SET rating = ?, driver_rating = ?, comment = ? WHERE id = ? AND tenant_id = ?',
       [
         input.rating,
         existing.with_driver ? (input.driverRating ?? existing.driver_rating ?? 5) : null,
         input.comment,
         input.id,
+        PILOT_TENANT_ID,
       ],
     );
     await recalculateVehicleRating(tx, existing.vehicle_id);
-    const updated = await tx.queryOne<FeedbackRow>('SELECT * FROM feedbacks WHERE id = ?', [
-      input.id,
-    ]);
+    const updated = await tx.queryOne<FeedbackRow>(
+      'SELECT * FROM feedbacks WHERE id = ? AND tenant_id = ?',
+      [input.id, PILOT_TENANT_ID],
+    );
     return mapFeedbackRow(updated!);
   });
 }
@@ -2563,11 +2742,14 @@ export async function deleteFeedback(
   const db = await getDb();
   await db.transaction(async (tx) => {
     const existing = await tx.queryOne<FeedbackRow>(
-      'SELECT * FROM feedbacks WHERE id = ? FOR UPDATE',
-      [feedbackId],
+      'SELECT * FROM feedbacks WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [feedbackId, PILOT_TENANT_ID],
     );
     if (!existing) throw new HttpError(404, 'Review not found.');
-    await tx.execute('DELETE FROM feedbacks WHERE id = ?', [feedbackId]);
+    await tx.execute('DELETE FROM feedbacks WHERE id = ? AND tenant_id = ?', [
+      feedbackId,
+      PILOT_TENANT_ID,
+    ]);
     await recalculateVehicleRating(tx, existing.vehicle_id);
   });
 }
@@ -2641,9 +2823,10 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
   const db = await getDb();
 
   return db.transaction(async (tx) => {
-    const target = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ? FOR UPDATE', [
-      input.userId,
-    ]);
+    const target = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [input.userId, PILOT_TENANT_ID],
+    );
     if (!target) throw new HttpError(404, 'Account not found.');
     if (target.role === 'super_admin' || target.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
       throw new HttpError(403, 'The Super Admin account cannot be modified or restricted.');
@@ -2653,13 +2836,14 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
       const nowIso = new Date().toISOString();
       const nextNotes = input.verificationNotes?.trim() || null;
       await tx.execute(
-        'UPDATE users SET license_status = ?, verified = ?, verification_notes = ?, verified_at = ? WHERE id = ?',
+        'UPDATE users SET license_status = ?, verified = ?, verification_notes = ?, verified_at = ? WHERE id = ? AND tenant_id = ?',
         [
           input.status,
           input.status === 'Verified' ? 1 : 0,
           nextNotes,
           input.status === 'Verified' ? nowIso : null,
           input.userId,
+          PILOT_TENANT_ID,
         ],
       );
       const isOwnerTarget = target.role === 'admin';
@@ -2687,17 +2871,21 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
         title: titleMap[input.status],
         message: messageMap[input.status],
         reason: nextNotes || undefined,
-        kind: 'license',
+        kind:
+          input.status === 'Rejected' || input.status === 'Resubmission Requested'
+            ? 'rejected'
+            : 'license',
         link: isOwnerTarget ? '/admin?tab=account' : '/profile',
       });
     } else if (input.action === 'ban') {
       await tx.execute(
-        'UPDATE users SET banned = ?, ban_reason = ?, ban_remarks = ? WHERE id = ?',
+        'UPDATE users SET banned = ?, ban_reason = ?, ban_remarks = ? WHERE id = ? AND tenant_id = ?',
         [
           input.banned ? 1 : 0,
           input.banned ? input.banReason || 'Policy violation' : null,
           input.banned ? input.banRemarks || null : null,
           input.userId,
+          PILOT_TENANT_ID,
         ],
       );
       await createNotification(tx, {
@@ -2713,10 +2901,11 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
       });
     } else if (input.action === 'role') {
       const nextVerified = target.license_status === 'Verified' ? 1 : 0;
-      await tx.execute('UPDATE users SET role = ?, verified = ? WHERE id = ?', [
+      await tx.execute('UPDATE users SET role = ?, verified = ? WHERE id = ? AND tenant_id = ?', [
         input.role,
         nextVerified,
         input.userId,
+        PILOT_TENANT_ID,
       ]);
       await createNotification(tx, {
         recipientRole: input.role === 'admin' ? 'admin' : 'customer',
@@ -2743,8 +2932,8 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
       }
       const emailLower = input.email.toLowerCase();
       const dupEmail = await tx.queryOne<{ id: number }>(
-        'SELECT id FROM users WHERE LOWER(email) = ? AND id <> ?',
-        [emailLower, input.userId],
+        'SELECT id FROM users WHERE tenant_id = ? AND LOWER(email) = ? AND id <> ?',
+        [PILOT_TENANT_ID, emailLower, input.userId],
       );
       if (dupEmail) {
         throw new HttpError(409, 'Another account is already using that email address.');
@@ -2754,7 +2943,7 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
       await tx.execute(
         `UPDATE users
          SET first = ?, last = ?, email = ?, phone = ?, license = ?, license_expiry = ?, license_status = ?, dob = ?, address = ?, role = ?, verified = ?, banned = ?, ban_reason = ?, ban_remarks = ?
-         WHERE id = ?`,
+         WHERE id = ? AND tenant_id = ?`,
         [
           input.first,
           input.last,
@@ -2771,13 +2960,55 @@ export async function adminUpdateCustomer(adminUser: User, rawInput: unknown): P
           input.banned ? input.banReason || 'Policy violation' : null,
           input.banned ? input.banRemarks || null : null,
           input.userId,
+          PILOT_TENANT_ID,
         ],
       );
+      if (
+        input.licenseStatus !== target.license_status &&
+        input.licenseStatus !== 'Not uploaded'
+      ) {
+        const isOwnerTarget = input.role === 'admin';
+        const statusTitleMap: Record<
+          Exclude<typeof input.licenseStatus, 'Not uploaded'>,
+          string
+        > = {
+          Verified: 'Driver verification approved',
+          Pending: 'Verification status set to Pending',
+          Rejected: 'Driver verification rejected',
+          'Resubmission Requested': 'Document resubmission requested',
+        };
+        const statusMsgMap: Record<
+          Exclude<typeof input.licenseStatus, 'Not uploaded'>,
+          string
+        > = {
+          Verified: isOwnerTarget
+            ? 'Your LTO license and ID have been approved. Your Owner Portal actions are now unlocked.'
+            : 'Your LTO license and government ID are verified. You are cleared for vehicle pickup.',
+          Pending: 'Your verification documents are under review.',
+          Rejected:
+            'Your submitted verification documents were rejected. Please update your details or contact support.',
+          'Resubmission Requested':
+            'Please upload clearer photos of your LTO driver’s license and valid government ID.',
+        };
+        await createNotification(tx, {
+          recipientRole: isOwnerTarget ? 'admin' : 'customer',
+          recipientUserId: input.userId,
+          title: statusTitleMap[input.licenseStatus],
+          message: statusMsgMap[input.licenseStatus],
+          kind:
+            input.licenseStatus === 'Rejected' ||
+            input.licenseStatus === 'Resubmission Requested'
+              ? 'rejected'
+              : 'license',
+          link: isOwnerTarget ? '/admin?tab=account' : '/profile',
+        });
+      }
     }
 
-    const updated = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
-      input.userId,
-    ]);
+    const updated = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [input.userId, PILOT_TENANT_ID],
+    );
     return mapUserRowToDTO(updated!);
   });
 }
@@ -2795,8 +3026,8 @@ export async function deleteUserAccount(
   const db = await getDb();
   await db.transaction(async (tx) => {
     const target = await tx.queryOne<UserRow>(
-      'SELECT * FROM users WHERE id = ? FOR UPDATE',
-      [targetUserId],
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [targetUserId, PILOT_TENANT_ID],
     );
     if (!target) throw new HttpError(404, 'Account not found.');
     if (target.role === 'super_admin' || target.email.toLowerCase() === SUPER_ADMIN_EMAIL) {
@@ -2804,31 +3035,59 @@ export async function deleteUserAccount(
     }
 
     const impactedVehicles = await tx.query<{ vehicle_id: number }>(
-      'SELECT DISTINCT vehicle_id FROM feedbacks WHERE user_id = ?',
-      [targetUserId],
+      'SELECT DISTINCT vehicle_id FROM feedbacks WHERE user_id = ? AND tenant_id = ?',
+      [targetUserId, PILOT_TENANT_ID],
     );
 
+    await tx.execute('DELETE FROM private_documents WHERE user_id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM auth_tokens WHERE user_id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
     await tx.execute(
-      'DELETE FROM feedbacks WHERE user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?) OR reservation_id IN (SELECT id FROM reservations WHERE user_id = ?)',
-      [targetUserId, targetUserId, targetUserId],
+      'DELETE FROM vehicle_inspections WHERE tenant_id = ? AND (reservation_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?) OR reservation_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?))',
+      [PILOT_TENANT_ID, targetUserId, PILOT_TENANT_ID, targetUserId, PILOT_TENANT_ID],
     );
     await tx.execute(
-      'DELETE FROM payments WHERE user_id = ? OR res_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id WHERE v.owner_id = ?) OR res_id IN (SELECT id FROM reservations WHERE user_id = ?)',
-      [targetUserId, targetUserId, targetUserId],
+      'DELETE FROM rental_agreements WHERE tenant_id = ? AND (signer_user_id = ? OR reservation_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?) OR reservation_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?))',
+      [PILOT_TENANT_ID, targetUserId, targetUserId, PILOT_TENANT_ID, targetUserId, PILOT_TENANT_ID],
     );
     await tx.execute(
-      'DELETE FROM reservations WHERE user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?)',
-      [targetUserId, targetUserId],
+      'DELETE FROM feedbacks WHERE tenant_id = ? AND (user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ? AND tenant_id = ?) OR reservation_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?))',
+      [PILOT_TENANT_ID, targetUserId, targetUserId, PILOT_TENANT_ID, targetUserId, PILOT_TENANT_ID],
     );
-    await tx.execute('DELETE FROM vehicles WHERE owner_id = ?', [targetUserId]);
-    await tx.execute('DELETE FROM notifications WHERE recipient_user_id = ?', [targetUserId]);
-    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [targetUserId]);
-    await tx.execute('DELETE FROM users WHERE id = ?', [targetUserId]);
+    await tx.execute(
+      'DELETE FROM payments WHERE tenant_id = ? AND (user_id = ? OR res_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?) OR res_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?))',
+      [PILOT_TENANT_ID, targetUserId, targetUserId, PILOT_TENANT_ID, targetUserId, PILOT_TENANT_ID],
+    );
+    await tx.execute(
+      'DELETE FROM reservations WHERE tenant_id = ? AND (user_id = ? OR vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ? AND tenant_id = ?))',
+      [PILOT_TENANT_ID, targetUserId, targetUserId, PILOT_TENANT_ID],
+    );
+    await tx.execute('DELETE FROM vehicles WHERE owner_id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM notifications WHERE recipient_user_id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM sessions WHERE user_id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM users WHERE id = ? AND tenant_id = ?', [
+      targetUserId,
+      PILOT_TENANT_ID,
+    ]);
 
     for (const row of impactedVehicles) {
       const stillExists = await tx.queryOne<{ id: number }>(
-        'SELECT id FROM vehicles WHERE id = ?',
-        [row.vehicle_id],
+        'SELECT id FROM vehicles WHERE id = ? AND tenant_id = ?',
+        [row.vehicle_id, PILOT_TENANT_ID],
       );
       if (stillExists) {
         await recalculateVehicleRating(tx, Number(row.vehicle_id));
@@ -2845,16 +3104,19 @@ export async function markNotificationRead(
   const db = await getDb();
   if (markAll) {
     if (currentUser.role === 'super_admin') {
-      await db.execute("UPDATE notifications SET is_read = 1 WHERE recipient_role = 'admin'");
+      await db.execute(
+        "UPDATE notifications SET is_read = 1 WHERE tenant_id = ? AND recipient_role = 'admin' AND (recipient_user_id IS NULL OR recipient_user_id = ?)",
+        [PILOT_TENANT_ID, currentUser.id],
+      );
     } else if (currentUser.role === 'admin') {
       await db.execute(
-        "UPDATE notifications SET is_read = 1 WHERE recipient_role = 'admin' AND recipient_user_id = ?",
-        [currentUser.id],
+        'UPDATE notifications SET is_read = 1 WHERE tenant_id = ? AND recipient_user_id = ?',
+        [PILOT_TENANT_ID, currentUser.id],
       );
     } else {
       await db.execute(
-        "UPDATE notifications SET is_read = 1 WHERE recipient_role = 'customer' AND recipient_user_id = ?",
-        [currentUser.id],
+        "UPDATE notifications SET is_read = 1 WHERE tenant_id = ? AND recipient_role = 'customer' AND recipient_user_id = ?",
+        [PILOT_TENANT_ID, currentUser.id],
       );
     }
     return;
@@ -2863,18 +3125,18 @@ export async function markNotificationRead(
   if (!notifId) return;
   if (currentUser.role === 'super_admin') {
     await db.execute(
-      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_role = 'admin'",
-      [notifId],
+      "UPDATE notifications SET is_read = 1 WHERE id = ? AND tenant_id = ? AND recipient_role = 'admin' AND (recipient_user_id IS NULL OR recipient_user_id = ?)",
+      [notifId, PILOT_TENANT_ID, currentUser.id],
     );
   } else if (currentUser.role === 'admin') {
     await db.execute(
-      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_role = 'admin' AND recipient_user_id = ?",
-      [notifId, currentUser.id],
+      'UPDATE notifications SET is_read = 1 WHERE id = ? AND tenant_id = ? AND recipient_user_id = ?',
+      [notifId, PILOT_TENANT_ID, currentUser.id],
     );
   } else {
     await db.execute(
-      "UPDATE notifications SET is_read = 1 WHERE id = ? AND recipient_role = 'customer' AND recipient_user_id = ?",
-      [notifId, currentUser.id],
+      "UPDATE notifications SET is_read = 1 WHERE id = ? AND tenant_id = ? AND recipient_role = 'customer' AND recipient_user_id = ?",
+      [notifId, PILOT_TENANT_ID, currentUser.id],
     );
   }
 }
@@ -2891,42 +3153,73 @@ export async function resetDatabaseRecords(
 
   return db.transaction(async (tx) => {
     if (adminUser.role === 'super_admin') {
-      const fb = await tx.execute('DELETE FROM feedbacks');
-      const pay = await tx.execute('DELETE FROM payments');
-      const res = await tx.execute('DELETE FROM reservations');
-      const ntf = await tx.execute('DELETE FROM notifications');
-      const upd = await tx.execute("UPDATE vehicles SET blocked_dates_json = '[]', rating = 5.0");
+      const insp = await tx.execute('DELETE FROM vehicle_inspections WHERE tenant_id = ?', [
+        PILOT_TENANT_ID,
+      ]);
+      const agr = await tx.execute('DELETE FROM rental_agreements WHERE tenant_id = ?', [
+        PILOT_TENANT_ID,
+      ]);
+      const fb = await tx.execute('DELETE FROM feedbacks WHERE tenant_id = ?', [PILOT_TENANT_ID]);
+      const pay = await tx.execute('DELETE FROM payments WHERE tenant_id = ?', [PILOT_TENANT_ID]);
+      const res = await tx.execute('DELETE FROM reservations WHERE tenant_id = ?', [PILOT_TENANT_ID]);
+      const ntf = await tx.execute('DELETE FROM notifications WHERE tenant_id = ?', [
+        PILOT_TENANT_ID,
+      ]);
+      const upd = await tx.execute(
+        "UPDATE vehicles SET blocked_dates_json = '[]', rating = 5.0 WHERE tenant_id = ?",
+        [PILOT_TENANT_ID],
+      );
       return {
         deletedCount:
-          fb.affectedRows + pay.affectedRows + res.affectedRows + ntf.affectedRows + upd.affectedRows,
+          insp.affectedRows +
+          agr.affectedRows +
+          fb.affectedRows +
+          pay.affectedRows +
+          res.affectedRows +
+          ntf.affectedRows +
+          upd.affectedRows,
       };
     }
 
     let deletedCount = 0;
 
+    const insp = await tx.execute(
+      'DELETE FROM vehicle_inspections WHERE tenant_id = ? AND reservation_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?)',
+      [PILOT_TENANT_ID, adminUser.id, PILOT_TENANT_ID],
+    );
+    const agr = await tx.execute(
+      'DELETE FROM rental_agreements WHERE tenant_id = ? AND reservation_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?)',
+      [PILOT_TENANT_ID, adminUser.id, PILOT_TENANT_ID],
+    );
     const fb = await tx.execute(
-      'DELETE FROM feedbacks WHERE vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?)',
-      [adminUser.id],
+      'DELETE FROM feedbacks WHERE tenant_id = ? AND vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ? AND tenant_id = ?)',
+      [PILOT_TENANT_ID, adminUser.id, PILOT_TENANT_ID],
     );
     const pay = await tx.execute(
-      'DELETE FROM payments WHERE res_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id WHERE v.owner_id = ?)',
-      [adminUser.id],
+      'DELETE FROM payments WHERE tenant_id = ? AND res_id IN (SELECT r.id FROM reservations r INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id WHERE v.owner_id = ? AND r.tenant_id = ?)',
+      [PILOT_TENANT_ID, adminUser.id, PILOT_TENANT_ID],
     );
     const res = await tx.execute(
-      'DELETE FROM reservations WHERE vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ?)',
-      [adminUser.id],
+      'DELETE FROM reservations WHERE tenant_id = ? AND vehicle_id IN (SELECT id FROM vehicles WHERE owner_id = ? AND tenant_id = ?)',
+      [PILOT_TENANT_ID, adminUser.id, PILOT_TENANT_ID],
     );
     const ntf = await tx.execute(
-      "DELETE FROM notifications WHERE recipient_role = 'admin' AND recipient_user_id = ?",
-      [adminUser.id],
+      "DELETE FROM notifications WHERE tenant_id = ? AND recipient_role = 'admin' AND recipient_user_id = ?",
+      [PILOT_TENANT_ID, adminUser.id],
     );
     const upd = await tx.execute(
-      "UPDATE vehicles SET blocked_dates_json = '[]' WHERE owner_id = ?",
-      [adminUser.id],
+      "UPDATE vehicles SET blocked_dates_json = '[]' WHERE owner_id = ? AND tenant_id = ?",
+      [adminUser.id, PILOT_TENANT_ID],
     );
 
     deletedCount +=
-      fb.affectedRows + pay.affectedRows + res.affectedRows + ntf.affectedRows + upd.affectedRows;
+      insp.affectedRows +
+      agr.affectedRows +
+      fb.affectedRows +
+      pay.affectedRows +
+      res.affectedRows +
+      ntf.affectedRows +
+      upd.affectedRows;
     return { deletedCount };
   });
 }
@@ -2970,25 +3263,32 @@ export async function checkVehicleAvailability(params: {
   }
 
   const db = await getDb();
-  const veh = await db.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [params.vehicleId]);
+  const veh = await db.queryOne<VehicleRow>(
+    'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+    [params.vehicleId, PILOT_TENANT_ID],
+  );
   if (!veh) {
     throw new HttpError(404, 'Vehicle not found.');
   }
 
-  const days = countDays(params.start, params.end);
-  const useDriver = Boolean(params.withDriver && veh.with_driver_available);
-  const driverFeeTotal = useDriver ? days * Number(veh.driver_rate) : 0;
-  const total = days * Number(veh.rate) + driverFeeTotal;
+  const pricing = calculateRentalPrice({
+    start: params.start,
+    end: params.end,
+    rate: Number(veh.rate),
+    driverRate: Number(veh.driver_rate),
+    withDriverAvailable: Boolean(veh.with_driver_available),
+    withDriver: Boolean(params.withDriver),
+  });
 
   if (veh.available !== 'Available') {
     return {
       available: false,
       reason: 'This vehicle is currently marked unavailable by its owner.',
-      days,
-      rate: Number(veh.rate),
-      driverRate: Number(veh.driver_rate),
-      driverFeeTotal,
-      total,
+      days: pricing.days,
+      rate: pricing.dailyRate,
+      driverRate: pricing.driverDailyRate,
+      driverFeeTotal: pricing.driverFeeTotal,
+      total: pricing.total,
     };
   }
 
@@ -2997,42 +3297,43 @@ export async function checkVehicleAvailability(params: {
     return {
       available: false,
       reason: 'Selected dates overlap with owner-blocked maintenance dates.',
-      days,
-      rate: Number(veh.rate),
-      driverRate: Number(veh.driver_rate),
-      driverFeeTotal,
-      total,
+      days: pricing.days,
+      rate: pricing.dailyRate,
+      driverRate: pricing.driverDailyRate,
+      driverFeeTotal: pricing.driverFeeTotal,
+      total: pricing.total,
     };
   }
 
   const conflict = await db.queryOne<{ id: number }>(
     `SELECT id FROM reservations
-     WHERE vehicle_id = ?
+     WHERE tenant_id = ?
+       AND vehicle_id = ?
        AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
        AND start_date <= ?
        AND end_date >= ?
      LIMIT 1`,
-    [params.vehicleId, params.end, params.start],
+    [PILOT_TENANT_ID, params.vehicleId, params.end, params.start],
   );
   if (conflict) {
     return {
       available: false,
       reason: 'Selected dates overlap with another active reservation for this vehicle.',
-      days,
-      rate: Number(veh.rate),
-      driverRate: Number(veh.driver_rate),
-      driverFeeTotal,
-      total,
+      days: pricing.days,
+      rate: pricing.dailyRate,
+      driverRate: pricing.driverDailyRate,
+      driverFeeTotal: pricing.driverFeeTotal,
+      total: pricing.total,
     };
   }
 
   return {
     available: true,
-    days,
-    rate: Number(veh.rate),
-    driverRate: Number(veh.driver_rate),
-    driverFeeTotal,
-    total,
+    days: pricing.days,
+    rate: pricing.dailyRate,
+    driverRate: pricing.driverDailyRate,
+    driverFeeTotal: pricing.driverFeeTotal,
+    total: pricing.total,
   };
 }
 
@@ -3053,13 +3354,14 @@ export async function requestEmailVerification(
   const nowIso = new Date().toISOString();
   const expiresAt = Date.now() + 30 * 60 * 1000;
 
-  await db.execute("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = 'verify_email'", [
-    currentUser.id,
-  ]);
   await db.execute(
-    `INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at)
-     VALUES (?, ?, 'verify_email', ?, ?)`,
-    [tokenHash, currentUser.id, expiresAt, nowIso],
+    "DELETE FROM auth_tokens WHERE user_id = ? AND tenant_id = ? AND purpose = 'verify_email'",
+    [currentUser.id, PILOT_TENANT_ID],
+  );
+  await db.execute(
+    `INSERT INTO auth_tokens (token_hash, tenant_id, user_id, purpose, expires_at, created_at)
+     VALUES (?, ?, ?, 'verify_email', ?, ?)`,
+    [tokenHash, PILOT_TENANT_ID, currentUser.id, expiresAt, nowIso],
   );
 
   console.info(`[VeloRent Mail] Email verification code for ${currentUser.email}: ${code}`);
@@ -3076,8 +3378,8 @@ export async function verifyEmailCode(currentUser: User, code: string): Promise<
   const tokenHash = hashAuthCode(clean);
   return db.transaction(async (tx) => {
     const row = await tx.queryOne<{ token_hash: string; expires_at: number; used_at: string | null }>(
-      "SELECT token_hash, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND user_id = ? AND purpose = 'verify_email'",
-      [tokenHash, currentUser.id],
+      "SELECT token_hash, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND user_id = ? AND tenant_id = ? AND purpose = 'verify_email'",
+      [tokenHash, currentUser.id, PILOT_TENANT_ID],
     );
     if (!row || row.used_at) {
       throw new HttpError(400, 'Invalid or already used verification code.');
@@ -3086,33 +3388,71 @@ export async function verifyEmailCode(currentUser: User, code: string): Promise<
       throw new HttpError(400, 'Verification code has expired. Please request a new one.');
     }
     const nowIso = new Date().toISOString();
-    await tx.execute('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?', [nowIso, tokenHash]);
-    await tx.execute('UPDATE users SET email_verified = 1 WHERE id = ?', [currentUser.id]);
-    const updated = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [currentUser.id]);
+    await tx.execute('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ? AND tenant_id = ?', [
+      nowIso,
+      tokenHash,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('UPDATE users SET email_verified = 1 WHERE id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await createNotification(tx, {
+      recipientRole: isAdminRole(currentUser.role) ? 'admin' : 'customer',
+      recipientUserId: currentUser.id,
+      title: 'Email address verified',
+      message: `Your email (${currentUser.email}) is now verified for booking alerts and account recovery.`,
+      kind: 'license',
+      link: isAdminRole(currentUser.role) ? '/admin?tab=account' : '/profile',
+    });
+    const updated = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [currentUser.id, PILOT_TENANT_ID],
+    );
     const [dto] = await attachDocumentFlags(tx, [mapUserRowToDTO(updated!)]);
     return dto;
   });
 }
 
-export async function requestPasswordReset(email: string): Promise<{ ok: true; message: string }> {
+export async function requestPasswordReset(
+  email: string,
+  clientIp = 'unknown',
+): Promise<{ ok: true; message: string }> {
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail) {
     throw new HttpError(400, 'Please enter your registered email address.');
   }
   const db = await getDb();
-  const userRow = await db.queryOne<UserRow>('SELECT * FROM users WHERE LOWER(email) = ?', [cleanEmail]);
+  const limit = await checkAndIncrementRateLimit(
+    db,
+    `pw_reset_req:${clientIp}:${cleanEmail}`,
+    5,
+    15 * 60_000,
+    15 * 60_000,
+  );
+  if (!limit.allowed) {
+    throw new HttpError(
+      429,
+      `Too many password reset requests. Please try again in ${limit.retryAfterSeconds} seconds.`,
+    );
+  }
+  const userRow = await db.queryOne<UserRow>(
+    'SELECT * FROM users WHERE LOWER(email) = ? AND tenant_id = ?',
+    [cleanEmail, PILOT_TENANT_ID],
+  );
   if (userRow) {
     const code = crypto.randomBytes(4).toString('hex').toUpperCase();
     const tokenHash = hashAuthCode(code);
     const nowIso = new Date().toISOString();
     const expiresAt = Date.now() + 15 * 60 * 1000;
-    await db.execute("DELETE FROM auth_tokens WHERE user_id = ? AND purpose = 'reset_password'", [
-      userRow.id,
-    ]);
     await db.execute(
-      `INSERT INTO auth_tokens (token_hash, user_id, purpose, expires_at, created_at)
-       VALUES (?, ?, 'reset_password', ?, ?)`,
-      [tokenHash, userRow.id, expiresAt, nowIso],
+      "DELETE FROM auth_tokens WHERE user_id = ? AND tenant_id = ? AND purpose = 'reset_password'",
+      [userRow.id, PILOT_TENANT_ID],
+    );
+    await db.execute(
+      `INSERT INTO auth_tokens (token_hash, tenant_id, user_id, purpose, expires_at, created_at)
+       VALUES (?, ?, ?, 'reset_password', ?, ?)`,
+      [tokenHash, PILOT_TENANT_ID, userRow.id, expiresAt, nowIso],
     );
     console.info(`[VeloRent Mail] Password reset code for ${userRow.email}: ${code}`);
   }
@@ -3122,7 +3462,10 @@ export async function requestPasswordReset(email: string): Promise<{ ok: true; m
   };
 }
 
-export async function confirmPasswordReset(rawInput: unknown): Promise<void> {
+export async function confirmPasswordReset(
+  rawInput: unknown,
+  clientIp = 'unknown',
+): Promise<void> {
   const schema = z.object({
     email: z.string().trim().email('Valid email is required.'),
     code: z.string().trim().min(4, 'Reset code is required.').max(64),
@@ -3133,29 +3476,52 @@ export async function confirmPasswordReset(rawInput: unknown): Promise<void> {
     throw new HttpError(400, parsed.error.issues[0]?.message || 'Invalid password reset request.');
   }
   const { email, code, newPassword } = parsed.data;
+  const emailLower = email.toLowerCase();
   const db = await getDb();
-  const userRow = await db.queryOne<UserRow>('SELECT * FROM users WHERE LOWER(email) = ?', [
-    email.toLowerCase(),
-  ]);
+  const limit = await checkAndIncrementRateLimit(
+    db,
+    `pw_reset_confirm:${clientIp}:${emailLower}`,
+    5,
+    15 * 60_000,
+    15 * 60_000,
+  );
+  if (!limit.allowed) {
+    throw new HttpError(
+      429,
+      `Too many reset verification attempts. Please wait ${limit.retryAfterSeconds} seconds.`,
+    );
+  }
+  const userRow = await db.queryOne<UserRow>(
+    'SELECT * FROM users WHERE LOWER(email) = ? AND tenant_id = ?',
+    [emailLower, PILOT_TENANT_ID],
+  );
   if (!userRow) {
     throw new HttpError(400, 'Invalid email or reset code.');
   }
   const tokenHash = hashAuthCode(code);
   await db.transaction(async (tx) => {
     const tok = await tx.queryOne<{ token_hash: string; expires_at: number; used_at: string | null }>(
-      "SELECT token_hash, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND user_id = ? AND purpose = 'reset_password'",
-      [tokenHash, userRow.id],
+      "SELECT token_hash, expires_at, used_at FROM auth_tokens WHERE token_hash = ? AND user_id = ? AND tenant_id = ? AND purpose = 'reset_password'",
+      [tokenHash, userRow.id, PILOT_TENANT_ID],
     );
     if (!tok || tok.used_at || Number(tok.expires_at) < Date.now()) {
       throw new HttpError(400, 'Invalid or expired reset code.');
     }
     const nextHash = hashPassword(newPassword);
-    await tx.execute('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ?', [
+    await tx.execute('UPDATE auth_tokens SET used_at = ? WHERE token_hash = ? AND tenant_id = ?', [
       new Date().toISOString(),
       tokenHash,
+      PILOT_TENANT_ID,
     ]);
-    await tx.execute('UPDATE users SET password_hash = ? WHERE id = ?', [nextHash, userRow.id]);
-    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [userRow.id]);
+    await tx.execute('UPDATE users SET password_hash = ? WHERE id = ? AND tenant_id = ?', [
+      nextHash,
+      userRow.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM sessions WHERE user_id = ? AND tenant_id = ?', [
+      userRow.id,
+      PILOT_TENANT_ID,
+    ]);
   });
 }
 
@@ -3172,12 +3538,16 @@ async function assertCanAccessUserDocs(
     return;
   }
   if (requester.role === 'admin') {
+    assertOwnerLtoVerified(requester);
     const linked = await tx.queryOne<{ id: number }>(
       `SELECT r.id FROM reservations r
-       INNER JOIN vehicles v ON v.id = r.vehicle_id
-       WHERE r.user_id = ? AND v.owner_id = ?
+       INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+       WHERE r.tenant_id = ?
+         AND r.user_id = ?
+         AND v.owner_id = ?
+         AND r.status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
        LIMIT 1`,
-      [targetUserId, requester.id],
+      [PILOT_TENANT_ID, targetUserId, requester.id],
     );
     if (linked) return;
   }
@@ -3193,14 +3563,14 @@ export async function issueSignedDocumentUrl(
   return db.transaction(async (tx) => {
     await assertCanAccessUserDocs(tx, requester, targetUserId);
     const doc = await tx.queryOne<{ id: number }>(
-      'SELECT id FROM private_documents WHERE user_id = ? AND doc_type = ?',
-      [targetUserId, docType],
+      'SELECT id FROM private_documents WHERE user_id = ? AND doc_type = ? AND tenant_id = ?',
+      [targetUserId, docType, PILOT_TENANT_ID],
     );
     let hasLegacy = false;
     if (!doc && docType === 'license') {
       const legacy = await tx.queryOne<{ license_data_url: string | null }>(
-        'SELECT license_data_url FROM users WHERE id = ?',
-        [targetUserId],
+        'SELECT license_data_url FROM users WHERE id = ? AND tenant_id = ?',
+        [targetUserId, PILOT_TENANT_ID],
       );
       hasLegacy = Boolean(legacy?.license_data_url);
     }
@@ -3254,8 +3624,8 @@ export async function accessDocumentBySignedToken(
   return db.transaction(async (tx) => {
     await assertCanAccessUserDocs(tx, requester, payload.userId);
     const row = await tx.queryOne<{ encrypted_data: string; file_name: string | null }>(
-      'SELECT encrypted_data, file_name FROM private_documents WHERE user_id = ? AND doc_type = ?',
-      [payload.userId, payload.docType],
+      'SELECT encrypted_data, file_name FROM private_documents WHERE user_id = ? AND doc_type = ? AND tenant_id = ?',
+      [payload.userId, payload.docType, PILOT_TENANT_ID],
     );
 
     let dataUrl: string | null = null;
@@ -3265,8 +3635,8 @@ export async function accessDocumentBySignedToken(
       dataUrl = decryptDocumentPayload(row.encrypted_data);
     } else if (payload.docType === 'license') {
       const legacy = await tx.queryOne<{ license_data_url: string | null; license_file_name: string | null }>(
-        'SELECT license_data_url, license_file_name FROM users WHERE id = ?',
-        [payload.userId],
+        'SELECT license_data_url, license_file_name FROM users WHERE id = ? AND tenant_id = ?',
+        [payload.userId, PILOT_TENANT_ID],
       );
       if (legacy?.license_data_url) {
         dataUrl = legacy.license_data_url;
@@ -3317,9 +3687,9 @@ export async function deleteOwnAccount(currentUser: User, confirmEmail: string):
   await db.transaction(async (tx) => {
     const activeBooking = await tx.queryOne<{ id: number }>(
       `SELECT id FROM reservations
-       WHERE user_id = ? AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
+       WHERE tenant_id = ? AND user_id = ? AND status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
        LIMIT 1`,
-      [currentUser.id],
+      [PILOT_TENANT_ID, currentUser.id],
     );
     if (activeBooking) {
       throw new HttpError(
@@ -3329,10 +3699,10 @@ export async function deleteOwnAccount(currentUser: User, confirmEmail: string):
     }
     const activeHostedBooking = await tx.queryOne<{ id: number }>(
       `SELECT r.id FROM reservations r
-       INNER JOIN vehicles v ON v.id = r.vehicle_id
-       WHERE v.owner_id = ? AND r.status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
+       INNER JOIN vehicles v ON v.id = r.vehicle_id AND v.tenant_id = r.tenant_id
+       WHERE r.tenant_id = ? AND v.owner_id = ? AND r.status IN ('Pending', 'Unconfirmed', 'Approved', 'Ongoing', 'Cancel Requested')
        LIMIT 1`,
-      [currentUser.id],
+      [PILOT_TENANT_ID, currentUser.id],
     );
     if (activeHostedBooking) {
       throw new HttpError(
@@ -3355,15 +3725,50 @@ export async function deleteOwnAccount(currentUser: User, confirmEmail: string):
       ],
     );
 
-    await tx.execute('DELETE FROM private_documents WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM auth_tokens WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM feedbacks WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM payments WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM reservations WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM vehicles WHERE owner_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM notifications WHERE recipient_user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM sessions WHERE user_id = ?', [currentUser.id]);
-    await tx.execute('DELETE FROM users WHERE id = ?', [currentUser.id]);
+    await tx.execute('DELETE FROM private_documents WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM auth_tokens WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute(
+      'DELETE FROM vehicle_inspections WHERE tenant_id = ? AND reservation_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?)',
+      [PILOT_TENANT_ID, currentUser.id, PILOT_TENANT_ID],
+    );
+    await tx.execute(
+      'DELETE FROM rental_agreements WHERE tenant_id = ? AND (signer_user_id = ? OR reservation_id IN (SELECT id FROM reservations WHERE user_id = ? AND tenant_id = ?))',
+      [PILOT_TENANT_ID, currentUser.id, currentUser.id, PILOT_TENANT_ID],
+    );
+    await tx.execute('DELETE FROM feedbacks WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM payments WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM reservations WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM vehicles WHERE owner_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM notifications WHERE recipient_user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM sessions WHERE user_id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
+    await tx.execute('DELETE FROM users WHERE id = ? AND tenant_id = ?', [
+      currentUser.id,
+      PILOT_TENANT_ID,
+    ]);
   });
 }
 
@@ -3398,8 +3803,8 @@ export async function createGatewayCheckout(
 
   const payment = await db.transaction(async (tx) => {
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [resId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [resId, PILOT_TENANT_ID],
     );
     if (!resRow) throw new HttpError(404, 'Reservation not found.');
     if (resRow.user_id !== currentUser.id && !isAdminRole(currentUser.role)) {
@@ -3418,8 +3823,8 @@ export async function createGatewayCheckout(
     });
 
     const existing = await tx.queryOne<PaymentRow>(
-      'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-      [resId],
+      'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+      [resId, PILOT_TENANT_ID],
     );
     if (existing?.status === 'Verified') {
       throw new HttpError(409, 'Payment for this reservation has already been verified.');
@@ -3472,7 +3877,7 @@ export async function createGatewayCheckout(
       await tx.execute(
         `UPDATE payments
          SET method = ?, account_name = ?, account_number = ?, ref_code = ?, amount = ?, status = 'Pending', gateway_provider = ?, gateway_checkout_id = ?, gateway_status = 'awaiting_webhook', webhook_verified = 0, webhook_event_id = NULL, verified_at = NULL, rejection_reason = NULL, submitted_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND tenant_id = ?`,
         [
           method,
           `${currentUser.first} ${currentUser.last}`.trim(),
@@ -3483,6 +3888,7 @@ export async function createGatewayCheckout(
           checkoutId,
           today,
           existing.id,
+          PILOT_TENANT_ID,
         ],
       );
       payId = existing.id;
@@ -3508,7 +3914,10 @@ export async function createGatewayCheckout(
       payId = ins.insertId;
     }
 
-    const saved = await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE id = ?', [payId]);
+    const saved = await tx.queryOne<PaymentRow>(
+      'SELECT * FROM payments WHERE id = ? AND tenant_id = ?',
+      [payId, PILOT_TENANT_ID],
+    );
     return mapPaymentRow(saved!);
   });
 
@@ -3551,91 +3960,109 @@ export async function processSignedPaymentWebhook(
   const provider = typeof parsed.provider === 'string' ? parsed.provider : 'sandbox';
 
   const db = await getDb();
-  return db.transaction(async (tx) => {
-    const existingEvt = await tx.queryOne<{ event_id: string }>(
-      'SELECT event_id FROM webhook_events WHERE event_id = ?',
-      [eventId],
-    );
-    if (existingEvt) {
-      return { ok: true, eventId, status: 'duplicate_ignored' };
-    }
-
-    const nowIso = new Date().toISOString();
-    await tx.execute(
-      'INSERT INTO webhook_events (event_id, provider, event_type, payload_json, received_at) VALUES (?, ?, ?, ?, ?)',
-      [eventId, provider, eventType, rawBody.slice(0, 10000), nowIso],
-    );
-
-    const pay = checkoutId
-      ? await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE gateway_checkout_id = ? FOR UPDATE', [
-          checkoutId,
-        ])
-      : await tx.queryOne<PaymentRow>('SELECT * FROM payments WHERE res_id = ? FOR UPDATE', [resId]);
-
-    if (!pay) {
-      throw new HttpError(404, 'Matching payment record for webhook was not found.');
-    }
-
-    const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [pay.res_id],
-    );
-    if (!resRow) throw new HttpError(404, 'Linked reservation not found.');
-
-    const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      resRow.vehicle_id,
-    ]);
-
-    if (eventType === 'payment.paid' || eventType === 'checkout_session.payment.paid') {
-      await assertNoVehicleDateConflict(tx, {
-        vehicleId: resRow.vehicle_id,
-        start: resRow.start_date,
-        end: resRow.end_date,
-        excludeReservationId: resRow.id,
-        checkAvailability: false,
-      });
-
-      await tx.execute(
-        `UPDATE payments
-         SET status = 'Verified', gateway_status = 'paid', webhook_verified = 1, webhook_event_id = ?, verified_at = ?
-         WHERE id = ?`,
-        [eventId, nowIso, pay.id],
+  try {
+    return await db.transaction(async (tx) => {
+      const existingEvt = await tx.queryOne<{ event_id: string }>(
+        'SELECT event_id FROM webhook_events WHERE event_id = ? AND tenant_id = ?',
+        [eventId, PILOT_TENANT_ID],
       );
-      await tx.execute("UPDATE reservations SET status = 'Approved' WHERE id = ?", [resRow.id]);
-
-      await createNotification(tx, {
-        recipientRole: 'customer',
-        recipientUserId: pay.user_id,
-        title: `Payment & booking confirmed (#${resRow.id})`,
-        message: `Your ${pay.method} gateway payment (${pay.ref_code}) was confirmed via signed webhook.`,
-        kind: 'approved',
-        link: `/bookings?receipt=${resRow.id}`,
-      });
-      if (veh) {
-        await createNotification(tx, {
-          recipientRole: 'admin',
-          recipientUserId: Number(veh.owner_id),
-          title: `Webhook confirmed payment (#${resRow.id})`,
-          message: `Gateway webhook verified ₱${Number(pay.amount).toLocaleString('en-PH')} for ${veh.brand} ${veh.model}.`,
-          kind: 'payment',
-          link: `/admin?tab=reservations&id=${resRow.id}`,
-        });
+      if (existingEvt) {
+        return { ok: true, eventId, status: 'duplicate_ignored' };
       }
-      return { ok: true, eventId, status: 'confirmed' };
-    }
 
-    if (eventType === 'payment.failed') {
+      const nowIso = new Date().toISOString();
       await tx.execute(
-        `UPDATE payments
-         SET status = 'Rejected', gateway_status = 'failed', rejection_reason = 'Gateway payment failed', webhook_verified = 0, webhook_event_id = ?
-         WHERE id = ?`,
-        [eventId, pay.id],
+        'INSERT INTO webhook_events (event_id, tenant_id, provider, event_type, payload_json, received_at) VALUES (?, ?, ?, ?, ?, ?)',
+        [eventId, PILOT_TENANT_ID, provider, eventType, rawBody.slice(0, 10000), nowIso],
       );
-      return { ok: true, eventId, status: 'failed' };
-    }
 
-    return { ok: true, eventId, status: 'ignored' };
-  });
+      const pay = checkoutId
+        ? await tx.queryOne<PaymentRow>(
+            'SELECT * FROM payments WHERE gateway_checkout_id = ? AND tenant_id = ? FOR UPDATE',
+            [checkoutId, PILOT_TENANT_ID],
+          )
+        : await tx.queryOne<PaymentRow>(
+            'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+            [resId, PILOT_TENANT_ID],
+          );
+
+      if (!pay) {
+        throw new HttpError(404, 'Matching payment record for webhook was not found.');
+      }
+
+      const resRow = await tx.queryOne<ReservationRow>(
+        'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+        [pay.res_id, PILOT_TENANT_ID],
+      );
+      if (!resRow) throw new HttpError(404, 'Linked reservation not found.');
+
+      const veh = await tx.queryOne<VehicleRow>(
+        'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+        [resRow.vehicle_id, PILOT_TENANT_ID],
+      );
+
+      if (eventType === 'payment.paid' || eventType === 'checkout_session.payment.paid') {
+        await assertNoVehicleDateConflict(tx, {
+          vehicleId: resRow.vehicle_id,
+          start: resRow.start_date,
+          end: resRow.end_date,
+          excludeReservationId: resRow.id,
+          checkAvailability: false,
+        });
+
+        await tx.execute(
+          `UPDATE payments
+           SET status = 'Verified', gateway_status = 'paid', webhook_verified = 1, webhook_event_id = ?, verified_at = ?
+           WHERE id = ? AND tenant_id = ?`,
+          [eventId, nowIso, pay.id, PILOT_TENANT_ID],
+        );
+        await tx.execute("UPDATE reservations SET status = 'Approved' WHERE id = ? AND tenant_id = ?", [
+          resRow.id,
+          PILOT_TENANT_ID,
+        ]);
+
+        await createNotification(tx, {
+          recipientRole: 'customer',
+          recipientUserId: pay.user_id,
+          title: `Payment & booking confirmed (#${resRow.id})`,
+          message: `Your ${pay.method} gateway payment (${pay.ref_code}) was confirmed via signed webhook.`,
+          kind: 'approved',
+          link: `/bookings?receipt=${resRow.id}`,
+        });
+        if (veh) {
+          await createNotification(tx, {
+            recipientRole: 'admin',
+            recipientUserId: Number(veh.owner_id),
+            title: `Webhook confirmed payment (#${resRow.id})`,
+            message: `Gateway webhook verified ₱${Number(pay.amount).toLocaleString('en-PH')} for ${veh.brand} ${veh.model}.`,
+            kind: 'payment',
+            link: `/admin?tab=reservations&id=${resRow.id}`,
+          });
+        }
+        return { ok: true, eventId, status: 'confirmed' };
+      }
+
+      if (eventType === 'payment.failed') {
+        await tx.execute(
+          `UPDATE payments
+           SET status = 'Rejected', gateway_status = 'failed', rejection_reason = 'Gateway payment failed', webhook_verified = 0, webhook_event_id = ?
+           WHERE id = ? AND tenant_id = ?`,
+          [eventId, pay.id, PILOT_TENANT_ID],
+        );
+        return { ok: true, eventId, status: 'failed' };
+      }
+
+      return { ok: true, eventId, status: 'ignored' };
+    });
+  } catch (err) {
+    if (isOverlapConstraintError(err)) {
+      throw new HttpError(
+        409,
+        'Selected dates overlap with another active reservation for this vehicle.',
+      );
+    }
+    throw err;
+  }
 }
 
 export async function simulateSandboxWebhook(
@@ -3647,7 +4074,10 @@ export async function simulateSandboxWebhook(
     throw new HttpError(403, 'Sandbox webhook simulation is disabled when live PayMongo is configured.');
   }
   const db = await getDb();
-  const pay = await db.queryOne<PaymentRow>('SELECT * FROM payments WHERE res_id = ?', [resId]);
+  const pay = await db.queryOne<PaymentRow>(
+    'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ?',
+    [resId, PILOT_TENANT_ID],
+  );
   if (!pay) {
     throw new HttpError(404, 'Create a gateway checkout first before simulating a webhook.');
   }
@@ -3714,8 +4144,8 @@ export async function signRentalAgreement(
 
   return db.transaction(async (tx) => {
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [reservationId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [reservationId, PILOT_TENANT_ID],
     );
     if (!resRow) throw new HttpError(404, 'Reservation not found.');
     if (resRow.user_id !== currentUser.id) {
@@ -3726,19 +4156,26 @@ export async function signRentalAgreement(
     }
 
     const existing = await tx.queryOne<RentalAgreementRow>(
-      'SELECT * FROM rental_agreements WHERE reservation_id = ?',
-      [reservationId],
+      'SELECT * FROM rental_agreements WHERE reservation_id = ? AND tenant_id = ?',
+      [reservationId, PILOT_TENANT_ID],
     );
     if (existing) {
       return mapAgreementRow(existing);
     }
 
-    const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      resRow.vehicle_id,
-    ]);
-    const renter = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [resRow.user_id]);
+    const veh = await tx.queryOne<VehicleRow>(
+      'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+      [resRow.vehicle_id, PILOT_TENANT_ID],
+    );
+    const renter = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [resRow.user_id, PILOT_TENANT_ID],
+    );
     if (!veh || !renter) throw new HttpError(404, 'Linked vehicle or renter not found.');
-    const owner = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [veh.owner_id]);
+    const owner = await tx.queryOne<UserRow>(
+      'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+      [veh.owner_id, PILOT_TENANT_ID],
+    );
     const ownerName = owner ? `${owner.first} ${owner.last}`.trim() : 'VeloRent Partner Dealer';
 
     const agreementText = buildRentalAgreementText({
@@ -3775,8 +4212,8 @@ export async function signRentalAgreement(
     });
 
     const created = await tx.queryOne<RentalAgreementRow>(
-      'SELECT * FROM rental_agreements WHERE id = ?',
-      [ins.insertId],
+      'SELECT * FROM rental_agreements WHERE id = ? AND tenant_id = ?',
+      [ins.insertId, PILOT_TENANT_ID],
     );
     return mapAgreementRow(created!);
   });
@@ -3818,14 +4255,15 @@ export async function submitVehicleInspection(
   const db = await getDb();
   return db.transaction(async (tx) => {
     const resRow = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ? FOR UPDATE',
-      [input.reservationId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ? FOR UPDATE',
+      [input.reservationId, PILOT_TENANT_ID],
     );
     if (!resRow) throw new HttpError(404, 'Reservation not found.');
 
-    const veh = await tx.queryOne<VehicleRow>('SELECT * FROM vehicles WHERE id = ?', [
-      resRow.vehicle_id,
-    ]);
+    const veh = await tx.queryOne<VehicleRow>(
+      'SELECT * FROM vehicles WHERE id = ? AND tenant_id = ?',
+      [resRow.vehicle_id, PILOT_TENANT_ID],
+    );
     if (!veh) throw new HttpError(404, 'Vehicle not found.');
     if (staffUser.role !== 'super_admin' && Number(veh.owner_id) !== staffUser.id) {
       throw new HttpError(403, 'Only the vehicle owner or Super Admin can inspect this booking.');
@@ -3833,8 +4271,8 @@ export async function submitVehicleInspection(
 
     if (input.phase === 'checkout') {
       const pay = await tx.queryOne<PaymentRow>(
-        'SELECT * FROM payments WHERE res_id = ? FOR UPDATE',
-        [input.reservationId],
+        'SELECT * FROM payments WHERE res_id = ? AND tenant_id = ? FOR UPDATE',
+        [input.reservationId, PILOT_TENANT_ID],
       );
       if (!pay || pay.status !== 'Verified') {
         throw new HttpError(409, 'Payment must be verified before vehicle check-out.');
@@ -3842,9 +4280,10 @@ export async function submitVehicleInspection(
       if (pay.gateway_provider && pay.gateway_provider !== 'manual' && !pay.webhook_verified) {
         throw new HttpError(409, 'Gateway payment webhook must be verified before vehicle check-out.');
       }
-      const renterRow = await tx.queryOne<UserRow>('SELECT * FROM users WHERE id = ?', [
-        resRow.user_id,
-      ]);
+      const renterRow = await tx.queryOne<UserRow>(
+        'SELECT * FROM users WHERE id = ? AND tenant_id = ?',
+        [resRow.user_id, PILOT_TENANT_ID],
+      );
       if (!renterRow || renterRow.license_status !== 'Verified') {
         throw new HttpError(
           409,
@@ -3852,8 +4291,8 @@ export async function submitVehicleInspection(
         );
       }
       const agr = await tx.queryOne<{ id: number }>(
-        'SELECT id FROM rental_agreements WHERE reservation_id = ?',
-        [input.reservationId],
+        'SELECT id FROM rental_agreements WHERE reservation_id = ? AND tenant_id = ?',
+        [input.reservationId, PILOT_TENANT_ID],
       );
       if (!agr) {
         throw new HttpError(
@@ -3863,8 +4302,8 @@ export async function submitVehicleInspection(
       }
     } else {
       const checkoutExists = await tx.queryOne<{ id: number }>(
-        "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND phase = 'checkout'",
-        [input.reservationId],
+        "SELECT id FROM vehicle_inspections WHERE reservation_id = ? AND tenant_id = ? AND phase = 'checkout'",
+        [input.reservationId, PILOT_TENANT_ID],
       );
       if (!checkoutExists) {
         throw new HttpError(409, 'Record the Check-Out Inspection before submitting Check-In.');
@@ -3874,8 +4313,8 @@ export async function submitVehicleInspection(
     const nowIso = new Date().toISOString();
     const inspectorName = `${staffUser.first} ${staffUser.last}`.trim();
     const existing = await tx.queryOne<VehicleInspectionRow>(
-      'SELECT * FROM vehicle_inspections WHERE reservation_id = ? AND phase = ?',
-      [input.reservationId, input.phase],
+      'SELECT * FROM vehicle_inspections WHERE reservation_id = ? AND phase = ? AND tenant_id = ?',
+      [input.reservationId, input.phase, PILOT_TENANT_ID],
     );
 
     let inspId: number;
@@ -3883,7 +4322,7 @@ export async function submitVehicleInspection(
       await tx.execute(
         `UPDATE vehicle_inspections
          SET inspector_user_id = ?, inspector_name = ?, fuel_level = ?, mileage_km = ?, damage_notes = ?, photos_json = ?, late_fee_php = ?, damage_charge_php = ?, charge_notes = ?, recorded_at = ?
-         WHERE id = ?`,
+         WHERE id = ? AND tenant_id = ?`,
         [
           staffUser.id,
           inspectorName,
@@ -3896,6 +4335,7 @@ export async function submitVehicleInspection(
           input.phase === 'checkin' ? input.chargeNotes || null : null,
           nowIso,
           existing.id,
+          PILOT_TENANT_ID,
         ],
       );
       inspId = existing.id;
@@ -3924,9 +4364,10 @@ export async function submitVehicleInspection(
     }
 
     const nextStatus: ReservationStatus = input.phase === 'checkout' ? 'Ongoing' : 'Completed';
-    await tx.execute('UPDATE reservations SET status = ? WHERE id = ?', [
+    await tx.execute('UPDATE reservations SET status = ? WHERE id = ? AND tenant_id = ?', [
       nextStatus,
       input.reservationId,
+      PILOT_TENANT_ID,
     ]);
 
     await createNotification(tx, {
@@ -3945,12 +4386,12 @@ export async function submitVehicleInspection(
     });
 
     const savedInsp = await tx.queryOne<VehicleInspectionRow>(
-      'SELECT * FROM vehicle_inspections WHERE id = ?',
-      [inspId],
+      'SELECT * FROM vehicle_inspections WHERE id = ? AND tenant_id = ?',
+      [inspId, PILOT_TENANT_ID],
     );
     const updatedRes = await tx.queryOne<ReservationRow>(
-      'SELECT * FROM reservations WHERE id = ?',
-      [input.reservationId],
+      'SELECT * FROM reservations WHERE id = ? AND tenant_id = ?',
+      [input.reservationId, PILOT_TENANT_ID],
     );
     return {
       inspection: mapInspectionRow(savedInsp!),

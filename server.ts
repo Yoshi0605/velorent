@@ -19,7 +19,7 @@ import documentsHandler from './api/documents.ts';
 import agreementsHandler from './api/agreements.ts';
 import inspectionsHandler from './api/inspections.ts';
 import webhookPaymentHandler from './api/webhook-payment.ts';
-import { isTiDBConfigured, ensureSchema } from './server/db.ts';
+import { ensureSchema, getActiveDialect } from './server/db.ts';
 import type { UnifiedReq, UnifiedRes } from './server/httpAdapter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -93,7 +93,13 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    const backendLabel = isTiDBConfigured() ? 'TiDB Cloud' : 'SQLite local store';
+    const dialect = getActiveDialect();
+    const backendLabel =
+      dialect === 'postgres'
+        ? 'PostgreSQL'
+        : dialect === 'mysql'
+        ? 'TiDB Cloud'
+        : 'SQLite local store';
     console.log(`VeloRent server listening on http://0.0.0.0:${port} (${backendLabel})`);
   });
 }
