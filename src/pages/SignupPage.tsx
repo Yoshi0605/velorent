@@ -113,8 +113,10 @@ export function SignupPage({
         setErrors((prev) => ({ ...prev, license: msg }));
       } else if (/contact|phone|digit|\+63/i.test(msg)) {
         setErrors((prev) => ({ ...prev, phone: msg }));
-      } else {
+      } else if (/email|account already/i.test(msg)) {
         setErrors((prev) => ({ ...prev, email: msg }));
+      } else {
+        setErrors((prev) => ({ ...prev, form: msg }));
       }
     } finally {
       setSignupBusy(false);
@@ -365,6 +367,14 @@ export function SignupPage({
               </span>
             </div>
             {errors.agree && <p className="text-xs text-[#B3261E]">{errors.agree}</p>}
+            {errors.form && (
+              <div
+                role="alert"
+                className="rounded-lg border border-[#F2C6C2] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]"
+              >
+                {errors.form}
+              </div>
+            )}
 
             <button
               type="submit"

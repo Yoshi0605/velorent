@@ -70,6 +70,9 @@ export function useVeloRentController(onNavigateHome: () => void) {
     try {
       const next = await apiFetchBootstrap();
       setState(next);
+      setActionError((prev) =>
+        prev && prev.startsWith('Unable to load listings:') ? null : prev,
+      );
 
       const nextUserId = next.user?.id ?? null;
       if (nextUserId !== lastUserIdRef.current) {
@@ -101,7 +104,12 @@ export function useVeloRentController(onNavigateHome: () => void) {
       }
 
       return next;
-    } catch {
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? `Unable to load listings: ${err.message}`
+          : 'Unable to load listings from the server.';
+      setActionError((prev) => prev || msg);
       return null;
     } finally {
       setAppReady(true);
