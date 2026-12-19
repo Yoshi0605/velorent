@@ -63,9 +63,7 @@
   }
 
   #velorent-printable-receipt,
-  #velorent-printable-receipt *,
-  #velorent-printable-agreement,
-  #velorent-printable-agreement * {
+  #velorent-printable-receipt * {
     visibility: visible !important;
   }
 
@@ -82,8 +80,7 @@
     max-width: 100% !important;
   }
 
-  #velorent-printable-receipt,
-  #velorent-printable-agreement {
+  #velorent-printable-receipt {
     position: absolute !important;
     top: 0 !important;
     left: 0 !important;

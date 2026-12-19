@@ -22,29 +22,21 @@ import {
   Trash2,
   MessageSquare,
   UploadCloud,
-  FileCheck2,
-  Eye,
-  ClipboardCheck,
 } from 'lucide-react';
 import {
-  DocumentAccessLog,
   Feedback,
-  FuelLevel,
   FuelType,
   isAdminRole,
   isSuperAdminRole,
-  LicenseVerificationStatus,
   Payment,
   PaymentMethod,
   PaymentStatus,
-  RentalAgreement,
   Reservation,
   ReservationStatus,
   TransmissionType,
   User,
   Vehicle,
   VehicleCategory,
-  VehicleInspection,
 } from '../types';
 import {
   ACTIVE_RESERVATION_STATUSES,
@@ -83,9 +75,6 @@ interface AdminDashboardPageProps {
   reservations: Reservation[];
   payments: Payment[];
   feedbacks?: Feedback[];
-  agreements?: RentalAgreement[];
-  inspections?: VehicleInspection[];
-  documentAccessLogs?: DocumentAccessLog[];
   initialTab?: AdminTab;
   initialRecordId?: number | null;
   deepLinkTick?: number;
@@ -141,31 +130,7 @@ interface AdminDashboardPageProps {
     banReason?: string,
     banRemarks?: string,
   ) => void;
-  onVerifyCustomerLicense: (
-    userId: number,
-    status: Exclude<LicenseVerificationStatus, 'Not uploaded'>,
-    verificationNotes?: string,
-  ) => void;
-  onFetchPrivateDocument?: (
-    userId: number,
-    docType: 'license' | 'gov_id',
-  ) => Promise<{
-    dataUrl: string;
-    fileName: string;
-    expiresAt: string;
-    signedUrl: string;
-  }>;
-  onSubmitVehicleInspection?: (payload: {
-    reservationId: number;
-    phase: 'checkout' | 'checkin';
-    fuelLevel: FuelLevel;
-    mileageKm: number;
-    damageNotes: string;
-    photos: string[];
-    lateFeePhp?: number;
-    damageChargePhp?: number;
-    chargeNotes?: string;
-  }) => Promise<unknown>;
+  onVerifyCustomerLicense: (userId: number, status: 'Verified' | 'Pending') => void;
   onEditUser?: (payload: {
     userId: number;
     first: string;
@@ -174,7 +139,7 @@ interface AdminDashboardPageProps {
     phone: string;
     license: string;
     licenseExpiry?: string | null;
-    licenseStatus: LicenseVerificationStatus;
+    licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
     dob?: string | null;
     address?: string | null;
     role: 'admin' | 'customer';
@@ -198,7 +163,7 @@ interface AdminDashboardPageProps {
     licenseExpiry?: string;
     licenseFileName?: string;
     licenseDataUrl?: string;
-    licenseStatus?: LicenseVerificationStatus;
+    licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
     dob?: string;
     address?: string;
   }) => Promise<void> | void;
@@ -216,9 +181,6 @@ export function AdminDashboardPage({
   reservations: allReservations,
   payments: allPayments,
   feedbacks = [],
-  agreements = [],
-  inspections = [],
-  documentAccessLogs = [],
   initialTab,
   initialRecordId,
   deepLinkTick = 0,
@@ -237,8 +199,6 @@ export function AdminDashboardPage({
   onDeletePayment,
   onUpdateCustomerBan,
   onVerifyCustomerLicense,
-  onFetchPrivateDocument,
-  onSubmitVehicleInspection,
   onEditUser,
   onDeleteUser,
   onEditFeedback,
@@ -443,39 +403,13 @@ export function AdminDashboardPage({
     phone: string;
     license: string;
     licenseExpiry: string;
-    licenseStatus: LicenseVerificationStatus;
+    licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
     dob: string;
     address: string;
     role: 'admin' | 'customer';
     banned: boolean;
     banReason: string;
     banRemarks: string;
-  } | null>(null);
-
-  const [verificationNotesDraft, setVerificationNotesDraft] = useState('');
-  const [docViewer, setDocViewer] = useState<{
-    userId: number;
-    userName: string;
-    docType: 'license' | 'gov_id';
-    loading: boolean;
-    error?: string;
-    dataUrl?: string;
-    fileName?: string;
-    expiresAt?: string;
-  } | null>(null);
-
-  const [inspectionModal, setInspectionModal] = useState<{
-    reservationId: number;
-    phase: 'checkout' | 'checkin';
-    fuelLevel: FuelLevel;
-    mileageKm: string;
-    damageNotes: string;
-    photos: string[];
-    lateFeePhp: string;
-    damageChargePhp: string;
-    chargeNotes: string;
-    error: string;
-    busy: boolean;
   } | null>(null);
 
   const [saEditFeedback, setSaEditFeedback] = useState<{
@@ -515,8 +449,6 @@ export function AdminDashboardPage({
         setCustFilter('All');
         setCustSearch('');
         setSelectedCustId(initialRecordId);
-        const matchedCust = users.find((u) => u.id === initialRecordId);
-        setVerificationNotesDraft(matchedCust?.verificationNotes || '');
         setDetailModal({ kind: 'customer', id: initialRecordId });
       }
     }
@@ -628,58 +560,6 @@ export function AdminDashboardPage({
       count: scopedReservations.filter((r) => r.status === s).length,
     }));
   }, [scopedReservations]);
-
-  const pilotMetrics = useMemo(() => {
-    const now = Date.now();
-    const thirtyDaysAgoIso = new Date(now - 29 * 86_400_000).toISOString().slice(0, 10);
-    const todayIso = getTodayISO();
-    const utilizedDayKeys = new Set<string>();
-    reservations.forEach((r) => {
-      if (r.status === 'Approved' || r.status === 'Ongoing' || r.status === 'Completed') {
-        expandDateRange(r.start, r.end).forEach((d) => {
-          if (d >= thirtyDaysAgoIso && d <= todayIso) {
-            utilizedDayKeys.add(`${r.vehicleId}:${d}`);
-          }
-        });
-      }
-    });
-    const capacityDays = Math.max(1, vehicles.length) * 30;
-    const utilizationRate = Math.min(100, Math.round((utilizedDayKeys.size / capacityDays) * 100));
-
-    const totalPays = payments.length;
-    const verifiedPays = payments.filter((p) => p.status === 'Verified').length;
-    const webhookVerifiedPays = payments.filter((p) => Boolean(p.webhookEventId)).length;
-    const paymentSuccessRate = totalPays > 0 ? Math.round((verifiedPays / totalPays) * 100) : 0;
-
-    const turnaroundHours: number[] = [];
-    users.forEach((u) => {
-      if (u.licenseStatus === 'Verified' && u.registeredAt && u.verifiedAt) {
-        const startMs = Date.parse(u.registeredAt);
-        const endMs = Date.parse(u.verifiedAt);
-        if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
-          turnaroundHours.push((endMs - startMs) / 3_600_000);
-        }
-      }
-    });
-    const avgTurnaroundHours =
-      turnaroundHours.length > 0
-        ? Math.round((turnaroundHours.reduce((a, b) => a + b, 0) / turnaroundHours.length) * 10) / 10
-        : null;
-
-    const approvedOrDone = reservations.filter((r) =>
-      ['Approved', 'Ongoing', 'Completed'].includes(r.status),
-    ).length;
-
-    return {
-      utilizationRate,
-      utilizedVehicleDays: utilizedDayKeys.size,
-      totalBookings: reservations.length,
-      approvedOrDone,
-      paymentSuccessRate,
-      webhookVerifiedPays,
-      avgTurnaroundHours,
-    };
-  }, [vehicles, reservations, payments, users]);
 
   if (!user || !isAdminRole(user.role)) {
     return (
@@ -962,7 +842,7 @@ export function AdminDashboardPage({
       cleanLic !== (user?.license || '') ||
       admLicenseFileName !== (user?.licenseFileName || '') ||
       admLicenseDataUrl !== user?.licenseDataUrl;
-    const nextLicenseStatus: LicenseVerificationStatus = isSuperAdmin
+    const nextLicenseStatus: 'Verified' | 'Pending' | 'Not uploaded' = isSuperAdmin
       ? 'Verified'
       : licenseChanged
       ? admLicenseFileName || admLicenseDataUrl || cleanLic
@@ -1053,125 +933,6 @@ export function AdminDashboardPage({
     }
   };
 
-  const openPrivateDocModal = async (targetUser: User, docType: 'license' | 'gov_id') => {
-    if (!onFetchPrivateDocument) return;
-    setDocViewer({
-      userId: targetUser.id,
-      userName: `${targetUser.first} ${targetUser.last}`.trim(),
-      docType,
-      loading: true,
-    });
-    try {
-      const doc = await onFetchPrivateDocument(targetUser.id, docType);
-      setDocViewer({
-        userId: targetUser.id,
-        userName: `${targetUser.first} ${targetUser.last}`.trim(),
-        docType,
-        loading: false,
-        dataUrl: doc.dataUrl,
-        fileName: doc.fileName,
-        expiresAt: doc.expiresAt,
-      });
-    } catch (err) {
-      setDocViewer({
-        userId: targetUser.id,
-        userName: `${targetUser.first} ${targetUser.last}`.trim(),
-        docType,
-        loading: false,
-        error: err instanceof Error ? err.message : 'Unable to load encrypted document.',
-      });
-    }
-  };
-
-  const openInspectionModal = (res: Reservation, phase: 'checkout' | 'checkin') => {
-    const existing = inspections.find(
-      (i) => i.reservationId === res.id && i.phase === phase,
-    );
-    setInspectionModal({
-      reservationId: res.id,
-      phase,
-      fuelLevel: existing?.fuelLevel || 'Full',
-      mileageKm: existing ? String(existing.mileageKm) : '',
-      damageNotes: existing?.damageNotes || '',
-      photos: existing?.photos || [],
-      lateFeePhp: existing?.lateFeePhp ? String(existing.lateFeePhp) : '0',
-      damageChargePhp: existing?.damageChargePhp ? String(existing.damageChargePhp) : '0',
-      chargeNotes: existing?.chargeNotes || '',
-      error: '',
-      busy: false,
-    });
-  };
-
-  const handleInspectionPhotoAdd = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).slice(0, 4);
-    e.target.value = '';
-    if (files.length === 0 || !inspectionModal) return;
-    const compressedList: string[] = [];
-    for (const f of files) {
-      const dataUrl = await compressImageFile(f, {
-        maxDimension: 900,
-        quality: 0.72,
-        maxDataUrlLength: 140_000,
-      });
-      compressedList.push(dataUrl);
-    }
-    setInspectionModal((prev) =>
-      prev
-        ? {
-            ...prev,
-            photos: [...prev.photos, ...compressedList].slice(0, 4),
-          }
-        : prev,
-    );
-  };
-
-  const handleSubmitInspectionForm = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!inspectionModal || !onSubmitVehicleInspection || inspectionModal.busy) return;
-    const mileage = Number(inspectionModal.mileageKm);
-    if (!Number.isFinite(mileage) || mileage < 0) {
-      setInspectionModal((prev) =>
-        prev ? { ...prev, error: 'Enter a valid odometer reading in kilometers.' } : prev,
-      );
-      return;
-    }
-    if (inspectionModal.photos.length === 0) {
-      setInspectionModal((prev) =>
-        prev ? { ...prev, error: 'Upload at least 1 condition photo before submitting.' } : prev,
-      );
-      return;
-    }
-    setInspectionModal((prev) => (prev ? { ...prev, busy: true, error: '' } : prev));
-    try {
-      await onSubmitVehicleInspection({
-        reservationId: inspectionModal.reservationId,
-        phase: inspectionModal.phase,
-        fuelLevel: inspectionModal.fuelLevel,
-        mileageKm: Math.round(mileage),
-        damageNotes: inspectionModal.damageNotes.trim() || 'No visible damage noted.',
-        photos: inspectionModal.photos,
-        ...(inspectionModal.phase === 'checkin'
-          ? {
-              lateFeePhp: Math.max(0, Number(inspectionModal.lateFeePhp) || 0),
-              damageChargePhp: Math.max(0, Number(inspectionModal.damageChargePhp) || 0),
-              chargeNotes: inspectionModal.chargeNotes.trim() || undefined,
-            }
-          : {}),
-      });
-      setInspectionModal(null);
-    } catch (err) {
-      setInspectionModal((prev) =>
-        prev
-          ? {
-              ...prev,
-              busy: false,
-              error: err instanceof Error ? err.message : 'Unable to save inspection.',
-            }
-          : prev,
-      );
-    }
-  };
-
   const statusColor = (status: string) => {
     if (
       status === 'Approved' ||
@@ -1189,8 +950,7 @@ export function AdminDashboardPage({
       status === 'Pending' ||
       status === 'Unconfirmed' ||
       status === 'Ongoing' ||
-      status === 'Cancel Requested' ||
-      status === 'Resubmission Requested'
+      status === 'Cancel Requested'
     ) {
       return 'text-[#B45309]';
     }
@@ -1524,11 +1284,6 @@ export function AdminDashboardPage({
                 <p className="mt-0.5 leading-relaxed text-[#78350F]">
                   Current LTO status: <strong>{user.licenseStatus || 'Not uploaded'}</strong>. You can view your dashboard and update your LTO license credentials, while adding cars, editing listings, and approving bookings or payments stay locked until the Super Admin verifies your license.
                 </p>
-                {user.verificationNotes && (
-                  <p className="mt-1 font-semibold text-[#92400E]">
-                    Reviewer note: {user.verificationNotes}
-                  </p>
-                )}
               </div>
             </div>
             {activeTab !== 'account' && (
@@ -1855,122 +1610,6 @@ export function AdminDashboardPage({
                 </div>
               </section>
             </div>
-
-            <section className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-bold text-[#1C1F26]">
-                    Pilot Launch KPIs &amp; Operations Health
-                  </h2>
-                  <p className="text-xs text-[#5B606B]">
-                    30-day fleet utilization, webhook payment success, and identity verification turnaround
-                  </p>
-                </div>
-                <span className="rounded-md bg-[#F3EEFF] px-2.5 py-1 text-[11px] font-semibold text-[#6B47E9]">
-                  Metro Manila Pilot
-                </span>
-              </div>
-              <div className="mt-4 grid grid-cols-2 gap-4 xl:grid-cols-4">
-                <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4">
-                  <p className="text-xs text-[#5B606B]">30-day utilization</p>
-                  <p className="font-display mt-1 text-2xl font-extrabold text-[#1C1F26] tabular-nums">
-                    {pilotMetrics.utilizationRate}%
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[#7B8190]">
-                    {pilotMetrics.utilizedVehicleDays} booked vehicle-days
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4">
-                  <p className="text-xs text-[#5B606B]">Confirmed bookings</p>
-                  <p className="font-display mt-1 text-2xl font-extrabold text-[#6B47E9] tabular-nums">
-                    {pilotMetrics.approvedOrDone} / {pilotMetrics.totalBookings}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[#7B8190]">
-                    Approved, ongoing, or completed
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4">
-                  <p className="text-xs text-[#5B606B]">Payment success rate</p>
-                  <p className="font-display mt-1 text-2xl font-extrabold text-[#1E6B34] tabular-nums">
-                    {pilotMetrics.paymentSuccessRate}%
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[#7B8190]">
-                    {pilotMetrics.webhookVerifiedPays} confirmed via webhook
-                  </p>
-                </div>
-                <div className="rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-4">
-                  <p className="text-xs text-[#5B606B]">Avg ID turnaround</p>
-                  <p className="font-display mt-1 text-2xl font-extrabold text-[#1C1F26] tabular-nums">
-                    {pilotMetrics.avgTurnaroundHours === null
-                      ? '—'
-                      : `${pilotMetrics.avgTurnaroundHours}h`}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-[#7B8190]">
-                    Signup to Verified status
-                  </p>
-                </div>
-              </div>
-            </section>
-
-            {isSuperAdmin && (
-              <section className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h2 className="font-display text-base font-bold text-[#1C1F26]">
-                      Private Document Access Audit Log
-                    </h2>
-                    <p className="text-xs text-[#5B606B]">
-                      Every expiring signed URL issued and document view under RA 10173
-                    </p>
-                  </div>
-                  <span className="font-mono-num text-xs font-semibold text-[#5B606B]">
-                    {documentAccessLogs.length} events
-                  </span>
-                </div>
-                <div className="mt-4 overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#E2E5EC] bg-[#F8F9FB] font-semibold text-[#5B606B]">
-                        <th className="px-3 py-2">Timestamp</th>
-                        <th className="px-3 py-2">Actor</th>
-                        <th className="px-3 py-2">Target User</th>
-                        <th className="px-3 py-2">Document</th>
-                        <th className="px-3 py-2">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#ECEDF2]">
-                      {documentAccessLogs.length === 0 ? (
-                        <tr>
-                          <td colSpan={5} className="px-3 py-5 text-center text-[#5B606B]">
-                            No private document accesses logged yet.
-                          </td>
-                        </tr>
-                      ) : (
-                        documentAccessLogs.slice(0, 10).map((log) => {
-                          const actor = users.find((u) => u.id === log.accessedByUserId);
-                          const target = users.find((u) => u.id === log.targetUserId);
-                          return (
-                            <tr key={log.id} className="hover:bg-[#F9FAFB]">
-                              <td className="font-mono-num px-3 py-2 text-[#5B606B]">
-                                {log.accessedAt.slice(0, 19).replace('T', ' ')}
-                              </td>
-                              <td className="px-3 py-2 font-medium">
-                                {actor ? `${actor.first} ${actor.last}` : log.accessedByEmail || `User #${log.accessedByUserId}`}
-                              </td>
-                              <td className="px-3 py-2">
-                                {target ? `${target.first} ${target.last}` : `User #${log.targetUserId}`}
-                              </td>
-                              <td className="px-3 py-2 uppercase">{log.docType}</td>
-                              <td className="px-3 py-2 font-semibold text-[#6B47E9]">{log.action}</td>
-                            </tr>
-                          );
-                        })
-                      )}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-            )}
 
             <section className="rounded-2xl border border-[#E2E5EC] bg-white p-6">
               <div className="flex items-center justify-between">
@@ -2824,13 +2463,6 @@ export function AdminDashboardPage({
                     const cust = users.find((u) => u.id === activeRes.userId);
                     const veh = vehicles.find((v) => v.id === activeRes.vehicleId);
                     const pay = payments.find((p) => p.resId === activeRes.id);
-                    const activeAgreement = agreements.find((a) => a.reservationId === activeRes.id);
-                    const checkoutInsp = inspections.find(
-                      (i) => i.reservationId === activeRes.id && i.phase === 'checkout',
-                    );
-                    const checkinInsp = inspections.find(
-                      (i) => i.reservationId === activeRes.id && i.phase === 'checkin',
-                    );
                     const days = countDays(activeRes.start, activeRes.end);
                     return (
                       <div className="space-y-4">
@@ -2841,31 +2473,6 @@ export function AdminDashboardPage({
                           <p className={`text-xs font-semibold ${statusColor(activeRes.status)}`}>
                             Status: {activeRes.status}
                           </p>
-                          <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-                            <span
-                              className={`rounded px-2 py-0.5 ${
-                                cust?.licenseStatus === 'Verified'
-                                  ? 'bg-[#ECFDF3] text-[#1E6B34]'
-                                  : 'bg-[#FFFBEB] text-[#B45309]'
-                              }`}
-                            >
-                              ID: {cust?.licenseStatus || 'Pending'}
-                            </span>
-                            <span
-                              className={`rounded px-2 py-0.5 ${
-                                activeAgreement
-                                  ? 'bg-[#ECFDF3] text-[#1E6B34]'
-                                  : 'bg-[#F4F5F7] text-[#5B606B]'
-                              }`}
-                            >
-                              {activeAgreement ? 'Agreement Signed' : 'Agreement Unsigned'}
-                            </span>
-                            {pay?.webhookEventId && (
-                              <span className="rounded bg-[#F3EEFF] px-2 py-0.5 text-[#6B47E9]">
-                                Webhook Verified
-                              </span>
-                            )}
-                          </div>
                         </div>
 
                         <div className="space-y-2 border-t border-[#ECEDF2] pt-4 text-xs">
@@ -2874,54 +2481,25 @@ export function AdminDashboardPage({
                             {cust ? `${cust.first} ${cust.last} · ${cust.phone} · ${cust.email}` : 'Unknown'}
                           </p>
                           {cust && (
-                            <div className="space-y-1 text-[#5B606B]">
-                              <p>
-                                LTO License:{' '}
-                                <span className="font-mono-num font-semibold text-[#1C1F26]">
-                                  {cust.license}
-                                </span>{' '}
-                                ({cust.licenseStatus || 'Pending'}){' '}
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSelectedCustId(cust.id);
-                                      setBanReason(cust.banReason || 'Late return');
-                                      setBanRemarks(cust.banRemarks || '');
-                                      setVerificationNotesDraft(cust.verificationNotes || '');
-                                      setDetailModal({ kind: 'customer', id: cust.id });
-                                    }}
-                                    className="ml-1 font-semibold text-[#6B47E9] underline cursor-pointer"
-                                  >
-                                    Manage user
-                                  </button>
-                                )}
-                              </p>
-                              {onFetchPrivateDocument && (cust.hasLicenseDoc || cust.hasGovIdDoc) && (
-                                <div className="flex flex-wrap gap-2 pt-0.5">
-                                  {cust.hasLicenseDoc && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void openPrivateDocModal(cust, 'license')}
-                                      className="inline-flex items-center gap-1 rounded border border-[#D5D8DE] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                                    >
-                                      <Eye className="h-3 w-3 text-[#6B47E9]" />
-                                      View License
-                                    </button>
-                                  )}
-                                  {cust.hasGovIdDoc && (
-                                    <button
-                                      type="button"
-                                      onClick={() => void openPrivateDocModal(cust, 'gov_id')}
-                                      className="inline-flex items-center gap-1 rounded border border-[#D5D8DE] bg-white px-2 py-0.5 text-[11px] font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                                    >
-                                      <Eye className="h-3 w-3 text-[#6B47E9]" />
-                                      View Gov ID
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
+                            <p className="text-[#5B606B]">
+                              LTO License:{' '}
+                              <span className="font-mono-num font-semibold text-[#1C1F26]">
+                                {cust.license}
+                              </span>{' '}
+                              ({cust.licenseStatus || 'Pending'}){' '}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCustId(cust.id);
+                                  setBanReason(cust.banReason || 'Late return');
+                                  setBanRemarks(cust.banRemarks || '');
+                                  setDetailModal({ kind: 'customer', id: cust.id });
+                                }}
+                                className="ml-1 font-semibold text-[#6B47E9] underline cursor-pointer"
+                              >
+                                View credentials
+                              </button>
+                            </p>
                           )}
                           <p className="pt-1 font-semibold text-[#1C1F26]">Vehicle</p>
                           <p className="text-[#5B606B]">
@@ -2951,34 +2529,6 @@ export function AdminDashboardPage({
                               </button>
                             )}
                           </p>
-                          {activeAgreement && (
-                            <p className="pt-1 text-[#1E6B34]">
-                              <FileCheck2 className="mr-1 inline h-3.5 w-3.5" />
-                              Signed {activeAgreement.templateVersion} by{' '}
-                              <strong>{activeAgreement.signerName}</strong>
-                            </p>
-                          )}
-                          {(checkoutInsp || checkinInsp) && (
-                            <div className="mt-2 space-y-1.5 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-2.5 text-[11px]">
-                              {checkoutInsp && (
-                                <p>
-                                  <strong>Check-Out:</strong> {checkoutInsp.fuelLevel} fuel ·{' '}
-                                  {checkoutInsp.mileageKm} km · {checkoutInsp.damageNotes}
-                                </p>
-                              )}
-                              {checkinInsp && (
-                                <p>
-                                  <strong>Check-In:</strong> {checkinInsp.fuelLevel} fuel ·{' '}
-                                  {checkinInsp.mileageKm} km · {checkinInsp.damageNotes}
-                                  {(checkinInsp.lateFeePhp || checkinInsp.damageChargePhp) ? (
-                                    <span className="ml-1 font-semibold text-[#B3261E]">
-                                      (Fees: {formatPeso((checkinInsp.lateFeePhp || 0) + (checkinInsp.damageChargePhp || 0))})
-                                    </span>
-                                  ) : null}
-                                </p>
-                              )}
-                            </div>
-                          )}
                         </div>
 
                         {(() => {
@@ -3232,43 +2782,53 @@ export function AdminDashboardPage({
                                     </div>
                                   )}
 
-                                  {activeRes.status === 'Approved' && (() => {
-                                    const renterVerified = cust?.licenseStatus === 'Verified';
-                                    const agreementSigned = Boolean(activeAgreement);
-                                    const handoverBlockedReason = !renterVerified
-                                      ? 'Renter verification must be Verified before vehicle handover.'
-                                      : !agreementSigned
-                                      ? 'Renter must e-sign the Rental Agreement before handover.'
-                                      : '';
-                                    return (
-                                      <div className="space-y-2">
-                                        {handoverBlockedReason && (
-                                          <p className="rounded-lg border border-[#F3D8A8] bg-[#FFFBEB] px-3 py-2 text-[11px] font-medium text-[#78350F]">
-                                            {handoverBlockedReason}
-                                          </p>
-                                        )}
-                                        <button
-                                          type="button"
-                                          disabled={isOwnerUnverified || Boolean(handoverBlockedReason) || !onSubmitVehicleInspection}
-                                          onClick={() => openInspectionModal(activeRes, 'checkout')}
-                                          className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1C1F26] px-3 text-xs font-semibold text-white hover:bg-[#2F3441] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                                        >
-                                          <ClipboardCheck className="h-3.5 w-3.5" />
-                                          Check-Out Inspection &amp; Handover
-                                        </button>
-                                      </div>
-                                    );
-                                  })()}
+                                  {activeRes.status === 'Approved' && (
+                                    <div className="grid grid-cols-2 gap-2">
+                                      <button
+                                        type="button"
+                                        disabled={isOwnerUnverified}
+                                        onClick={() =>
+                                          onUpdateReservationStatus(
+                                            activeRes.id,
+                                            'Ongoing',
+                                            resNoteDraft,
+                                          )
+                                        }
+                                        className="h-9 rounded-lg bg-[#1C1F26] text-xs font-semibold text-white hover:bg-[#2F3441] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                                      >
+                                        Mark ongoing
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isOwnerUnverified}
+                                        onClick={() =>
+                                          onUpdateReservationStatus(
+                                            activeRes.id,
+                                            'Completed',
+                                            resNoteDraft,
+                                          )
+                                        }
+                                        className="h-9 rounded-lg border border-[#1E6B34] bg-white text-xs font-semibold text-[#1E6B34] hover:bg-[#ECFDF3] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                                      >
+                                        Mark completed
+                                      </button>
+                                    </div>
+                                  )}
 
                                   {activeRes.status === 'Ongoing' && (
                                     <button
                                       type="button"
-                                      disabled={isOwnerUnverified || !onSubmitVehicleInspection}
-                                      onClick={() => openInspectionModal(activeRes, 'checkin')}
-                                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg bg-[#1E6B34] px-3 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
+                                      disabled={isOwnerUnverified}
+                                      onClick={() =>
+                                        onUpdateReservationStatus(
+                                          activeRes.id,
+                                          'Completed',
+                                          resNoteDraft,
+                                        )
+                                      }
+                                      className="h-9 w-full rounded-lg bg-[#1E6B34] text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
                                     >
-                                      <ClipboardCheck className="h-3.5 w-3.5" />
-                                      Check-In Inspection &amp; Complete
+                                      Mark trip completed
                                     </button>
                                   )}
                                 </div>
@@ -3948,27 +3508,17 @@ export function AdminDashboardPage({
                             </dd>
                           </div>
                           <div className="flex justify-between gap-2">
-                            <dt className="text-[#5B606B]">Secondary Gov ID</dt>
-                            <dd className="font-mono-num font-medium">
-                              {activeCust.govIdType
-                                ? `${activeCust.govIdType} (${activeCust.govIdNumber || '—'})`
-                                : 'Not uploaded'}
-                            </dd>
-                          </div>
-                          <div className="flex justify-between gap-2">
                             <dt className="text-[#5B606B]">License status</dt>
-                            <dd className={`font-semibold ${statusColor(activeCust.licenseStatus || 'Pending')}`}>
+                            <dd
+                              className={`font-semibold ${
+                                activeCust.licenseStatus === 'Verified'
+                                  ? 'text-[#1E6B34]'
+                                  : 'text-[#B45309]'
+                              }`}
+                            >
                               {activeCust.licenseStatus || 'Pending'}
                             </dd>
                           </div>
-                          {activeCust.privacyConsentAt && (
-                            <div className="flex justify-between gap-2">
-                              <dt className="text-[#5B606B]">RA 10173 Consent</dt>
-                              <dd className="font-mono-num text-[11px] font-medium text-[#1E6B34]">
-                                {activeCust.privacyConsentAt.slice(0, 10)}
-                              </dd>
-                            </div>
-                          )}
                           <div className="flex justify-between gap-2">
                             <dt className="text-[#5B606B]">Address</dt>
                             <dd className="text-right font-medium">
@@ -3991,87 +3541,33 @@ export function AdminDashboardPage({
                           </div>
                         </dl>
 
-                        <div className="space-y-2.5 rounded-xl border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-3 text-xs">
-                          <div className="flex flex-wrap gap-2">
-                            {onFetchPrivateDocument && activeCust.hasLicenseDoc && (
-                              <button
-                                type="button"
-                                onClick={() => void openPrivateDocModal(activeCust, 'license')}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D8DE] bg-white px-2.5 py-1 font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                              >
-                                <Eye className="h-3.5 w-3.5 text-[#6B47E9]" />
-                                View License (Signed)
-                              </button>
-                            )}
-                            {onFetchPrivateDocument && activeCust.hasGovIdDoc && (
-                              <button
-                                type="button"
-                                onClick={() => void openPrivateDocModal(activeCust, 'gov_id')}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D8DE] bg-white px-2.5 py-1 font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                              >
-                                <Eye className="h-3.5 w-3.5 text-[#6B47E9]" />
-                                View Gov ID (Signed)
-                              </button>
-                            )}
-                          </div>
-                          {!activeCust.hasLicenseDoc && !activeCust.hasGovIdDoc && (
-                            <span className="block text-[#5B606B]">
-                              {activeCust.licenseFileName || 'No encrypted document uploaded yet'}
+                        <div className="rounded-xl border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-3 text-xs">
+                          {activeCust.licenseDataUrl ? (
+                            <img
+                              src={activeCust.licenseDataUrl}
+                              alt={`License of ${activeCust.first}`}
+                              className="mb-2 max-h-32 w-full rounded object-contain"
+                            />
+                          ) : null}
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-[#5B606B]">
+                              {activeCust.licenseFileName || 'No scan uploaded'}
                             </span>
-                          )}
-                          {activeCust.verificationNotes && (
-                            <p className="text-[11px] text-[#5B606B]">
-                              Last note: {activeCust.verificationNotes}
-                            </p>
-                          )}
-                          <input
-                            type="text"
-                            placeholder="Review notes (required for rejection / resubmission)..."
-                            value={verificationNotesDraft}
-                            onChange={(e) => setVerificationNotesDraft(e.target.value)}
-                            className="h-8 w-full rounded-md border border-[#D5D8DE] bg-white px-2.5 text-xs"
-                          />
-                          <div className="flex flex-wrap gap-1.5">
                             <button
                               type="button"
                               onClick={() =>
                                 onVerifyCustomerLicense(
                                   activeCust.id,
-                                  'Verified',
-                                  verificationNotesDraft.trim() || 'Documents verified.',
+                                  activeCust.licenseStatus === 'Verified'
+                                    ? 'Pending'
+                                    : 'Verified',
                                 )
                               }
-                              className="rounded-md bg-[#1E6B34] px-2.5 py-1 font-semibold text-white hover:opacity-90 cursor-pointer"
+                              className="shrink-0 rounded-md border border-[#D5D8DE] bg-white px-2.5 py-1 font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
                             >
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onVerifyCustomerLicense(
-                                  activeCust.id,
-                                  'Resubmission Requested',
-                                  verificationNotesDraft.trim() ||
-                                    'Please upload a clearer photo of your LTO license and Gov ID.',
-                                )
-                              }
-                              className="rounded-md border border-[#F3D8A8] bg-[#FFFBEB] px-2.5 py-1 font-semibold text-[#B45309] cursor-pointer"
-                            >
-                              Request Resubmission
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onVerifyCustomerLicense(
-                                  activeCust.id,
-                                  'Rejected',
-                                  verificationNotesDraft.trim() ||
-                                    'Submitted identification could not be verified.',
-                                )
-                              }
-                              className="rounded-md border border-[#F1C5C2] bg-white px-2.5 py-1 font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                            >
-                              Reject
+                              {activeCust.licenseStatus === 'Verified'
+                                ? 'Mark pending'
+                                : 'Verify license'}
                             </button>
                           </div>
                         </div>
@@ -4472,7 +3968,7 @@ export function AdminDashboardPage({
                         className="sr-only"
                       />
                     </label>
-                    {admLicenseDataUrl ? (
+                    {admLicenseDataUrl && (
                       <div className="mt-2 rounded-lg border border-[#ECEDF2] bg-[#F8F9FB] p-2 text-center">
                         <img
                           src={admLicenseDataUrl}
@@ -4480,15 +3976,6 @@ export function AdminDashboardPage({
                           className="mx-auto max-h-36 rounded object-contain"
                         />
                       </div>
-                    ) : user.hasLicenseDoc ? (
-                      <p className="mt-2 text-[11px] font-semibold text-[#1E6B34]">
-                        Encrypted LTO license scan on file ({user.licenseFileName || 'saved'}). Upload a new photo above only if you want to replace it.
-                      </p>
-                    ) : null}
-                    {user.verificationNotes && (
-                      <p className="mt-2 rounded-lg border border-[#F3D8A8] bg-[#FFFBEB] px-3 py-2 text-xs text-[#78350F]">
-                        <strong>Super Admin note:</strong> {user.verificationNotes}
-                      </p>
                     )}
                   </div>
                 </>
@@ -4796,95 +4283,41 @@ export function AdminDashboardPage({
                         </div>
                       </dl>
 
-                      <div className="rounded-lg border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-3 text-center space-y-2">
-                        <div className="flex flex-wrap justify-center gap-2">
-                          {onFetchPrivateDocument && cust.hasLicenseDoc && (
-                            <button
-                              type="button"
-                              onClick={() => void openPrivateDocModal(cust, 'license')}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-3 py-1.5 text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5 text-[#6B47E9]" />
-                              View Encrypted LTO License (Signed URL)
-                            </button>
-                          )}
-                          {onFetchPrivateDocument && cust.hasGovIdDoc && (
-                            <button
-                              type="button"
-                              onClick={() => void openPrivateDocModal(cust, 'gov_id')}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-3 py-1.5 text-xs font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5 text-[#6B47E9]" />
-                              View Secondary Gov ID (Signed URL)
-                            </button>
-                          )}
-                        </div>
-                        {!cust.hasLicenseDoc && !cust.hasGovIdDoc && (
-                          <p className="py-2 text-[#5B606B]">
-                            No encrypted documents uploaded yet.
-                          </p>
-                        )}
-                        {cust.govIdType && (
-                          <p className="text-[11px] text-[#5B606B]">
-                            Secondary ID: <strong>{cust.govIdType}</strong> ({cust.govIdNumber || '—'})
+                      <div className="rounded-lg border border-dashed border-[#D5D8DE] bg-[#F8F9FB] p-3 text-center">
+                        {cust.licenseDataUrl ? (
+                          <img
+                            src={cust.licenseDataUrl}
+                            alt={`LTO license of ${cust.first} ${cust.last}`}
+                            className="mx-auto max-h-60 w-full rounded object-contain"
+                          />
+                        ) : (
+                          <p className="py-4 text-[#5B606B]">
+                            No scanned copy of driver&apos;s license uploaded yet.
                           </p>
                         )}
                       </div>
 
-                      {canGovernEntity && (
-                        <div className="space-y-2">
-                          <input
-                            type="text"
-                            placeholder="Review notes for approval / resubmission / rejection..."
-                            value={verificationNotesDraft}
-                            onChange={(e) => setVerificationNotesDraft(e.target.value)}
-                            className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-3 text-xs"
-                          />
-                          <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onVerifyCustomerLicense(
-                                  cust.id,
-                                  'Verified',
-                                  verificationNotesDraft.trim() || 'Documents verified.',
-                                )
-                              }
-                              className="h-9 rounded-lg bg-[#1E6B34] px-3.5 text-xs font-semibold text-white hover:opacity-90 cursor-pointer"
-                            >
-                              Approve Verification
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onVerifyCustomerLicense(
-                                  cust.id,
-                                  'Resubmission Requested',
-                                  verificationNotesDraft.trim() ||
-                                    'Please upload clearer copies of your license and secondary ID.',
-                                )
-                              }
-                              className="h-9 rounded-lg border border-[#F3D8A8] bg-[#FFFBEB] px-3 text-xs font-semibold text-[#B45309] cursor-pointer"
-                            >
-                              Request Resubmission
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onVerifyCustomerLicense(
-                                  cust.id,
-                                  'Rejected',
-                                  verificationNotesDraft.trim() ||
-                                    'Submitted identification failed verification.',
-                                )
-                              }
-                              className="h-9 rounded-lg border border-[#F1C5C2] bg-white px-3 text-xs font-semibold text-[#B3261E] hover:bg-[#FEF2F2] cursor-pointer"
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[#5B606B] truncate">
+                          File: {cust.licenseFileName || 'None'}
+                        </span>
+                        {canGovernEntity && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onVerifyCustomerLicense(
+                                cust.id,
+                                cust.licenseStatus === 'Verified' ? 'Pending' : 'Verified',
+                              )
+                            }
+                            className="h-9 rounded-lg bg-[#6B47E9] px-3.5 text-xs font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
+                          >
+                            {cust.licenseStatus === 'Verified'
+                              ? 'Mark license pending'
+                              : 'Verify LTO license'}
+                          </button>
+                        )}
+                      </div>
                     </div>
 
                     <div className="rounded-xl border border-[#ECEDF2] p-4">
@@ -5087,15 +4520,13 @@ export function AdminDashboardPage({
                           <h3 className="font-display text-sm font-bold text-[#1C1F26]">
                             Customer Credentials
                           </h3>
-                          {isSuperAdmin && (
-                            <button
-                              type="button"
-                              onClick={() => setDetailModal({ kind: 'customer', id: cust.id })}
-                              className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
-                            >
-                              Manage customer →
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setDetailModal({ kind: 'customer', id: cust.id })}
+                            className="font-semibold text-[#6B47E9] hover:underline cursor-pointer"
+                          >
+                            Inspect LTO license &amp; scan →
+                          </button>
                         </div>
                         <p className="text-[#4A4F5A]">
                           <strong>{cust.first} {cust.last}</strong> · {cust.phone} · {cust.email}
@@ -5107,30 +4538,6 @@ export function AdminDashboardPage({
                           </span>{' '}
                           ({cust.licenseStatus || 'Pending'})
                         </p>
-                        {onFetchPrivateDocument && (cust.hasLicenseDoc || cust.hasGovIdDoc) && (
-                          <div className="flex flex-wrap gap-2 pt-1">
-                            {cust.hasLicenseDoc && (
-                              <button
-                                type="button"
-                                onClick={() => void openPrivateDocModal(cust, 'license')}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D8DE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                              >
-                                <Eye className="h-3 w-3 text-[#6B47E9]" />
-                                View LTO License
-                              </button>
-                            )}
-                            {cust.hasGovIdDoc && (
-                              <button
-                                type="button"
-                                onClick={() => void openPrivateDocModal(cust, 'gov_id')}
-                                className="inline-flex items-center gap-1 rounded-md border border-[#D5D8DE] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1C1F26] hover:border-[#6B47E9] cursor-pointer"
-                              >
-                                <Eye className="h-3 w-3 text-[#6B47E9]" />
-                                View Secondary Gov ID
-                              </button>
-                            )}
-                          </div>
-                        )}
                       </div>
                     )}
 
@@ -5437,45 +4844,6 @@ export function AdminDashboardPage({
                           Approve cancellation
                         </button>
                       </>
-                    ) : resItem.status === 'Approved' ? (
-                      <>
-                        <span className="mr-auto inline-flex items-center gap-1.5 text-xs font-semibold text-[#1E6B34]">
-                          <FileCheck2 className="h-3.5 w-3.5" />
-                          {agreements.some((a) => a.reservationId === resItem.id)
-                            ? 'Agreement Signed'
-                            : 'Awaiting Agreement'}
-                        </span>
-                        <button
-                          type="button"
-                          disabled={
-                            isOwnerUnverified ||
-                            cust?.licenseStatus !== 'Verified' ||
-                            !agreements.some((a) => a.reservationId === resItem.id) ||
-                            !onSubmitVehicleInspection
-                          }
-                          onClick={() => {
-                            setDetailModal(null);
-                            openInspectionModal(resItem, 'checkout');
-                          }}
-                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C1F26] px-4 text-xs font-semibold text-white hover:bg-[#2F3441] disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                        >
-                          <ClipboardCheck className="h-3.5 w-3.5" />
-                          Check-Out Inspection
-                        </button>
-                      </>
-                    ) : resItem.status === 'Ongoing' ? (
-                      <button
-                        type="button"
-                        disabled={isOwnerUnverified || !onSubmitVehicleInspection}
-                        onClick={() => {
-                          setDetailModal(null);
-                          openInspectionModal(resItem, 'checkin');
-                        }}
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1E6B34] px-4 text-xs font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45 cursor-pointer"
-                      >
-                        <ClipboardCheck className="h-3.5 w-3.5" />
-                        Check-In &amp; Complete
-                      </button>
                     ) : (
                       <span className="mr-auto inline-flex items-center gap-1.5 text-xs font-semibold text-[#5B606B]">
                         <Lock className="h-3.5 w-3.5" />
@@ -6326,15 +5694,13 @@ export function AdminDashboardPage({
                     onChange={(e) =>
                       setSaEditUser({
                         ...saEditUser,
-                        licenseStatus: e.target.value as LicenseVerificationStatus,
+                        licenseStatus: e.target.value as 'Verified' | 'Pending' | 'Not uploaded',
                       })
                     }
                     className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-2.5 text-xs"
                   >
                     <option value="Verified">Verified</option>
                     <option value="Pending">Pending</option>
-                    <option value="Resubmission Requested">Resubmission Requested</option>
-                    <option value="Rejected">Rejected</option>
                     <option value="Not uploaded">Not uploaded</option>
                   </select>
                 </div>
@@ -6640,268 +6006,6 @@ export function AdminDashboardPage({
               </div>
             </div>
           </div>
-        </div>
-      )}
-      {/* Encrypted Private Document Viewer Modal (Signed URL Ephemeral Preview) */}
-      {docViewer && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setDocViewer(null)}
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 px-4 py-6"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-lg overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-[#ECEDF2] px-6 py-4">
-              <div>
-                <p className="text-xs font-semibold text-[#6B47E9]">
-                  Private Encrypted Vault · Audit Logged
-                </p>
-                <h2 className="font-display text-lg font-extrabold text-[#1C1F26]">
-                  {docViewer.docType === 'license' ? "LTO Driver's License" : 'Secondary Government ID'} — {docViewer.userName}
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDocViewer(null)}
-                className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-6 text-center text-xs">
-              {docViewer.loading ? (
-                <p className="py-10 text-[#5B606B]">Decrypting signed document URL...</p>
-              ) : docViewer.error ? (
-                <p className="rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] p-4 font-semibold text-[#B3261E]">
-                  {docViewer.error}
-                </p>
-              ) : (
-                <>
-                  <img
-                    src={docViewer.dataUrl}
-                    alt={`${docViewer.docType} of ${docViewer.userName}`}
-                    className="mx-auto max-h-80 w-full rounded-xl border border-[#ECEDF2] object-contain"
-                  />
-                  <p className="mt-3 text-[#5B606B]">
-                    File: <strong>{docViewer.fileName}</strong>
-                    {docViewer.expiresAt ? ` · Signed URL expires ${new Date(docViewer.expiresAt).toLocaleTimeString()}` : ''}
-                  </p>
-                </>
-              )}
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Vehicle Check-Out / Check-In Inspection Modal */}
-      {inspectionModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={() => !inspectionModal.busy && setInspectionModal(null)}
-          className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 px-4 py-6"
-        >
-          <form
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSubmitInspectionForm}
-            className="flex max-h-[90vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white shadow-2xl"
-          >
-            <div className="flex items-center justify-between border-b border-[#ECEDF2] px-6 py-4">
-              <div>
-                <p className="text-xs font-semibold text-[#6B47E9]">
-                  Phase 4 Vehicle Condition Record
-                </p>
-                <h2 className="font-display text-lg font-extrabold text-[#1C1F26]">
-                  {inspectionModal.phase === 'checkout'
-                    ? `Check-Out Handover — Booking #${inspectionModal.reservationId}`
-                    : `Check-In Return — Booking #${inspectionModal.reservationId}`}
-                </h2>
-              </div>
-              <button
-                type="button"
-                disabled={inspectionModal.busy}
-                onClick={() => setInspectionModal(null)}
-                className="rounded-lg p-1.5 text-[#5B606B] hover:bg-[#F4F5F7] cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-3 overflow-y-auto px-6 py-5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="mb-1 block font-semibold text-[#5B606B]">Fuel level</label>
-                  <select
-                    value={inspectionModal.fuelLevel}
-                    onChange={(e) =>
-                      setInspectionModal({
-                        ...inspectionModal,
-                        fuelLevel: e.target.value as FuelLevel,
-                      })
-                    }
-                    className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-2.5 text-xs"
-                  >
-                    {(['Full', '3/4', '1/2', '1/4', 'Empty'] as FuelLevel[]).map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        {lvl}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block font-semibold text-[#5B606B]">Odometer (km)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    placeholder="e.g. 24580"
-                    value={inspectionModal.mileageKm}
-                    onChange={(e) =>
-                      setInspectionModal({ ...inspectionModal, mileageKm: e.target.value })
-                    }
-                    className="font-mono-num h-9 w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] px-2.5 text-xs"
-                  />
-                </div>
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold text-[#5B606B]">
-                  Damage &amp; exterior condition notes
-                </label>
-                <textarea
-                  rows={2}
-                  required
-                  placeholder="Note existing scratches, tire state, tools, or clean condition..."
-                  value={inspectionModal.damageNotes}
-                  onChange={(e) =>
-                    setInspectionModal({ ...inspectionModal, damageNotes: e.target.value })
-                  }
-                  className="w-full rounded-lg border border-[#D5D8DE] bg-[#F4F5F7] p-2.5 text-xs"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block font-semibold text-[#5B606B]">
-                  Required inspection photos ({inspectionModal.photos.length}/4)
-                </label>
-                <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5C9D6] bg-[#F8F9FB] px-3 py-3 font-semibold text-[#1C1F26] hover:border-[#6B47E9]">
-                  <UploadCloud className="h-4 w-4 text-[#6B47E9]" />
-                  <span>Upload condition photos (JPG/PNG)</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    onChange={handleInspectionPhotoAdd}
-                    className="sr-only"
-                  />
-                </label>
-                {inspectionModal.photos.length > 0 && (
-                  <div className="mt-2 grid grid-cols-4 gap-2">
-                    {inspectionModal.photos.map((src, idx) => (
-                      <div key={idx} className="relative overflow-hidden rounded-lg border border-[#ECEDF2]">
-                        <img
-                          src={src}
-                          alt={`Inspection ${idx + 1}`}
-                          className="h-16 w-full object-cover"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setInspectionModal((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    photos: prev.photos.filter((_, i) => i !== idx),
-                                  }
-                                : prev,
-                            )
-                          }
-                          className="absolute top-1 right-1 rounded bg-black/70 px-1 text-[10px] text-white cursor-pointer"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {inspectionModal.phase === 'checkin' && (
-                <div className="grid grid-cols-2 gap-3 rounded-xl border border-[#ECEDF2] bg-[#F8F9FB] p-3">
-                  <div>
-                    <label className="mb-1 block font-semibold text-[#5B606B]">
-                      Manual Late Fee (₱)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={inspectionModal.lateFeePhp}
-                      onChange={(e) =>
-                        setInspectionModal({ ...inspectionModal, lateFeePhp: e.target.value })
-                      }
-                      className="font-mono-num h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block font-semibold text-[#5B606B]">
-                      Manual Damage Charge (₱)
-                    </label>
-                    <input
-                      type="number"
-                      min={0}
-                      value={inspectionModal.damageChargePhp}
-                      onChange={(e) =>
-                        setInspectionModal({
-                          ...inspectionModal,
-                          damageChargePhp: e.target.value,
-                        })
-                      }
-                      className="font-mono-num h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                  <div className="col-span-2">
-                    <label className="mb-1 block font-semibold text-[#5B606B]">
-                      Fee breakdown notes (optional)
-                    </label>
-                    <input
-                      type="text"
-                      placeholder="e.g. 2 hours late return / fuel top-up"
-                      value={inspectionModal.chargeNotes}
-                      onChange={(e) =>
-                        setInspectionModal({ ...inspectionModal, chargeNotes: e.target.value })
-                      }
-                      className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs"
-                    />
-                  </div>
-                </div>
-              )}
-
-              {inspectionModal.error && (
-                <p className="font-semibold text-[#B3261E]">{inspectionModal.error}</p>
-              )}
-            </div>
-            <div className="flex justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
-              <button
-                type="button"
-                disabled={inspectionModal.busy}
-                onClick={() => setInspectionModal(null)}
-                className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={inspectionModal.busy}
-                className="h-9 rounded-lg bg-[#6B47E9] px-5 text-xs font-semibold text-white hover:bg-[#5935D6] disabled:opacity-60 cursor-pointer"
-              >
-                {inspectionModal.busy
-                  ? 'Saving...'
-                  : inspectionModal.phase === 'checkout'
-                  ? 'Save & Start Trip (Ongoing)'
-                  : 'Save & Complete Trip'}
-              </button>
-            </div>
-          </form>
         </div>
       )}
     </div>

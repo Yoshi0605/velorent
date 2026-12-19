@@ -1,17 +1,13 @@
 import type {
   BootstrapResponse,
   Feedback,
-  FuelLevel,
-  LicenseVerificationStatus,
   Payment,
   PaymentMethod,
   PaymentStatus,
-  RentalAgreement,
   Reservation,
   ReservationStatus,
   User,
   Vehicle,
-  VehicleInspection,
 } from '../types';
 
 let inMemoryBearerToken: string | null = null;
@@ -104,11 +100,6 @@ export async function apiSignup(payload: {
   licenseExpiry?: string;
   licenseFileName?: string;
   licenseDataUrl?: string;
-  govIdType?: string;
-  govIdNumber?: string;
-  govIdFileName?: string;
-  govIdDataUrl?: string;
-  privacyConsentAccepted?: boolean;
   password: string;
   role?: 'customer' | 'admin';
   inviteCode?: string;
@@ -132,38 +123,6 @@ export async function apiLogout(): Promise<void> {
   }
 }
 
-export function apiRequestEmailVerification(): Promise<{ sent: boolean; sandboxCode?: string }> {
-  return requestJson<{ sent: boolean; sandboxCode?: string }>('/api/auth', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'request_email_verification' }),
-  });
-}
-
-export function apiVerifyEmailCode(code: string): Promise<{ user: User }> {
-  return requestJson<{ user: User }>('/api/auth', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'verify_email', code }),
-  });
-}
-
-export function apiRequestPasswordReset(email: string): Promise<{ ok: boolean; message: string }> {
-  return requestJson<{ ok: boolean; message: string }>('/api/auth', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'request_password_reset', email }),
-  });
-}
-
-export function apiConfirmPasswordReset(payload: {
-  email: string;
-  code: string;
-  newPassword: string;
-}): Promise<{ ok: boolean }> {
-  return requestJson<{ ok: boolean }>('/api/auth', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'confirm_password_reset', ...payload }),
-  });
-}
-
 export function apiUpdateProfile(updates: {
   first: string;
   last: string;
@@ -172,11 +131,6 @@ export function apiUpdateProfile(updates: {
   licenseExpiry?: string;
   licenseFileName?: string;
   licenseDataUrl?: string;
-  govIdType?: string;
-  govIdNumber?: string;
-  govIdFileName?: string;
-  govIdDataUrl?: string;
-  privacyConsentAccepted?: boolean;
   dob?: string;
   address?: string;
 }): Promise<{ user: User }> {
@@ -184,15 +138,6 @@ export function apiUpdateProfile(updates: {
     method: 'PATCH',
     body: JSON.stringify(updates),
   });
-}
-
-export async function apiDeleteOwnAccount(confirmEmail: string): Promise<{ ok: boolean }> {
-  const res = await requestJson<{ ok: boolean }>('/api/profile', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'delete_account', confirmEmail }),
-  });
-  setInMemoryAuthToken(null);
-  return res;
 }
 
 export function apiChangePassword(
@@ -370,12 +315,7 @@ export function apiDeleteFeedback(id: number): Promise<{ ok: boolean }> {
 
 export function apiAdminUpdateCustomer(
   payload:
-    | {
-        action: 'verify_license';
-        userId: number;
-        status: Exclude<LicenseVerificationStatus, 'Not uploaded'>;
-        verificationNotes?: string;
-      }
+    | { action: 'verify_license'; userId: number; status: 'Verified' | 'Pending' }
     | {
         action: 'ban';
         userId: number;
@@ -393,7 +333,7 @@ export function apiAdminUpdateCustomer(
         phone: string;
         license: string;
         licenseExpiry?: string | null;
-        licenseStatus: LicenseVerificationStatus;
+        licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
         dob?: string | null;
         address?: string | null;
         role: 'admin' | 'customer';
@@ -430,101 +370,4 @@ export function apiResetRecords(scope: 'bookings' | 'all'): Promise<{ deletedCou
     method: 'POST',
     body: JSON.stringify({ scope }),
   });
-}
-
-export function apiCheckAvailability(params: {
-  vehicleId: number;
-  start: string;
-  end: string;
-  withDriver?: boolean;
-}): Promise<{
-  available: boolean;
-  reason?: string;
-  days: number;
-  rate: number;
-  driverRate: number;
-  driverFeeTotal: number;
-  total: number;
-}> {
-  const qs = new URLSearchParams({
-    vehicleId: String(params.vehicleId),
-    start: params.start,
-    end: params.end,
-    withDriver: params.withDriver ? 'true' : 'false',
-  });
-  return requestJson(`/api/availability?${qs.toString()}`, { method: 'GET' });
-}
-
-export function apiCreateGatewayCheckout(payload: {
-  resId: number;
-  channel: 'GCash' | 'Card';
-}): Promise<{ payment: Payment; checkoutUrl?: string; sandboxMode: boolean }> {
-  return requestJson<{ payment: Payment; checkoutUrl?: string; sandboxMode: boolean }>(
-    '/api/payments',
-    {
-      method: 'POST',
-      body: JSON.stringify({ action: 'create_gateway_checkout', ...payload }),
-    },
-  );
-}
-
-export function apiSimulateSandboxWebhook(
-  resId: number,
-  outcome: 'paid' | 'failed',
-): Promise<{ ok: boolean; eventId: string; status: string }> {
-  return requestJson<{ ok: boolean; eventId: string; status: string }>('/api/payments', {
-    method: 'POST',
-    body: JSON.stringify({ action: 'simulate_webhook', resId, outcome }),
-  });
-}
-
-export async function apiFetchPrivateDocument(
-  userId: number,
-  docType: 'license' | 'gov_id',
-): Promise<{ dataUrl: string; fileName: string; expiresAt: string; signedUrl: string }> {
-  const signed = await requestJson<{ url: string; expiresAt: string }>(
-    `/api/documents?action=signed-url&userId=${encodeURIComponent(String(userId))}&docType=${encodeURIComponent(docType)}`,
-    { method: 'GET' },
-  );
-  const sep = signed.url.includes('?') ? '&' : '?';
-  const doc = await requestJson<{ dataUrl: string; fileName: string }>(
-    `${signed.url}${sep}format=json`,
-    { method: 'GET' },
-  );
-  return {
-    ...doc,
-    expiresAt: signed.expiresAt,
-    signedUrl: signed.url,
-  };
-}
-
-export function apiSignRentalAgreement(payload: {
-  reservationId: number;
-  signatureName: string;
-  accepted: true;
-}): Promise<{ agreement: RentalAgreement }> {
-  return requestJson<{ agreement: RentalAgreement }>('/api/agreements', {
-    method: 'POST',
-    body: JSON.stringify(payload),
-  });
-}
-
-export function apiSubmitVehicleInspection(payload: {
-  reservationId: number;
-  phase: 'checkout' | 'checkin';
-  fuelLevel: FuelLevel;
-  mileageKm: number;
-  damageNotes: string;
-  photos: string[];
-  lateFeePhp?: number;
-  damageChargePhp?: number;
-  chargeNotes?: string;
-}): Promise<{ inspection: VehicleInspection; reservation: Reservation }> {
-  return requestJson<{ inspection: VehicleInspection; reservation: Reservation }>(
-    '/api/inspections',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-  );
 }

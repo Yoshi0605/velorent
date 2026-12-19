@@ -1,16 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  PILOT_TENANT_ID,
-  type AppNotification,
-  type BootstrapResponse,
-  type FuelLevel,
-  type LicenseVerificationStatus,
-  type PaymentMethod,
-  type PaymentStatus,
-  type Reservation,
-  type ReservationStatus,
-  type User,
-  type Vehicle,
+import type {
+  AppNotification,
+  BootstrapResponse,
+  PaymentMethod,
+  PaymentStatus,
+  Reservation,
+  ReservationStatus,
+  User,
+  Vehicle,
 } from '../types';
 import {
   clearLegacyClientStorage,
@@ -20,30 +17,21 @@ import {
   ApiRequestError,
   apiAdminUpdateCustomer,
   apiChangePassword,
-  apiConfirmPasswordReset,
-  apiCreateGatewayCheckout,
   apiCreateReservation,
   apiDeleteCustomer,
   apiDeleteFeedback,
-  apiDeleteOwnAccount,
   apiDeletePayment,
   apiDeleteReservation,
   apiDeleteVehicle,
   apiFetchBootstrap,
-  apiFetchPrivateDocument,
   apiLogin,
   apiLogout,
   apiMarkNotificationRead,
-  apiRequestEmailVerification,
-  apiRequestPasswordReset,
   apiResetRecords,
   apiSaveVehicle,
-  apiSignRentalAgreement,
   apiSignup,
-  apiSimulateSandboxWebhook,
   apiSubmitFeedback,
   apiSubmitPayment,
-  apiSubmitVehicleInspection,
   apiSuperAdminEditFeedback,
   apiSuperAdminEditPayment,
   apiSuperAdminEditReservation,
@@ -51,7 +39,6 @@ import {
   apiUpdatePaymentStatus,
   apiUpdateProfile,
   apiUpdateReservationStatus,
-  apiVerifyEmailCode,
 } from '../services/apiClient';
 
 function createInitialState(): BootstrapResponse {
@@ -61,10 +48,6 @@ function createInitialState(): BootstrapResponse {
     hasAdmin: false,
     requiresInviteForAdminSignup: false,
     availabilitySlots: [],
-    agreements: [],
-    inspections: [],
-    documentAccessLogs: [],
-    pilotTenantId: PILOT_TENANT_ID,
   };
 }
 
@@ -133,7 +116,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
       if (document.visibilityState === 'visible') {
         void syncBootstrap();
       }
-    }, 60000);
+    }, 5000);
 
     const onFocus = () => {
       void syncBootstrap();
@@ -202,11 +185,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
       licenseExpiry?: string;
       licenseFileName?: string;
       licenseDataUrl?: string;
-      govIdType?: string;
-      govIdNumber?: string;
-      govIdFileName?: string;
-      govIdDataUrl?: string;
-      privacyConsentAccepted?: boolean;
       password: string;
       role?: 'customer' | 'admin';
       inviteCode?: string;
@@ -348,12 +326,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
       licenseExpiry?: string;
       licenseFileName?: string;
       licenseDataUrl?: string;
-      govIdType?: string;
-      govIdNumber?: string;
-      govIdFileName?: string;
-      govIdDataUrl?: string;
-      privacyConsentAccepted?: boolean;
-      licenseStatus?: LicenseVerificationStatus;
+      licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
       dob?: string;
       address?: string;
     }) => {
@@ -501,22 +474,17 @@ export function useVeloRentController(onNavigateHome: () => void) {
   );
 
   const handleVerifyCustomerLicense = useCallback(
-    async (
-      userId: number,
-      status: Exclude<LicenseVerificationStatus, 'Not uploaded'>,
-      verificationNotes?: string,
-    ) => {
+    async (userId: number, status: 'Verified' | 'Pending') => {
       setActionError(null);
       try {
         await apiAdminUpdateCustomer({
           action: 'verify_license',
           userId,
           status,
-          verificationNotes,
         });
         await syncBootstrap();
       } catch (err) {
-        reportError(err, 'Unable to update verification status.');
+        reportError(err, 'Unable to verify customer license.');
       }
     },
     [reportError, syncBootstrap],
@@ -625,7 +593,7 @@ export function useVeloRentController(onNavigateHome: () => void) {
       phone: string;
       license: string;
       licenseExpiry?: string | null;
-      licenseStatus: LicenseVerificationStatus;
+      licenseStatus: 'Verified' | 'Pending' | 'Not uploaded';
       dob?: string | null;
       address?: string | null;
       role: 'admin' | 'customer';
@@ -699,106 +667,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
     return result;
   }, [syncBootstrap]);
 
-  const handleRequestEmailVerification = useCallback(async () => {
-    setActionError(null);
-    return apiRequestEmailVerification();
-  }, []);
-
-  const handleVerifyEmailCode = useCallback(
-    async (code: string) => {
-      setActionError(null);
-      const res = await apiVerifyEmailCode(code);
-      await syncBootstrap();
-      return res.user;
-    },
-    [syncBootstrap],
-  );
-
-  const handleRequestPasswordReset = useCallback(async (email: string) => {
-    setActionError(null);
-    return apiRequestPasswordReset(email);
-  }, []);
-
-  const handleConfirmPasswordReset = useCallback(
-    async (payload: { email: string; code: string; newPassword: string }) => {
-      setActionError(null);
-      return apiConfirmPasswordReset(payload);
-    },
-    [],
-  );
-
-  const handleDeleteOwnAccount = useCallback(
-    async (confirmEmail: string) => {
-      setActionError(null);
-      await apiDeleteOwnAccount(confirmEmail);
-      setPopupNotification(null);
-      setLiveNotice(null);
-      await syncBootstrap();
-      onNavigateHome();
-    },
-    [onNavigateHome, syncBootstrap],
-  );
-
-  const handleFetchPrivateDocument = useCallback(
-    async (userId: number, docType: 'license' | 'gov_id') => {
-      setActionError(null);
-      const result = await apiFetchPrivateDocument(userId, docType);
-      await syncBootstrap();
-      return result;
-    },
-    [syncBootstrap],
-  );
-
-  const handleCreateGatewayCheckout = useCallback(
-    async (resId: number, channel: 'GCash' | 'Card') => {
-      setActionError(null);
-      const result = await apiCreateGatewayCheckout({ resId, channel });
-      await syncBootstrap();
-      return result;
-    },
-    [syncBootstrap],
-  );
-
-  const handleSimulateSandboxWebhook = useCallback(
-    async (resId: number, outcome: 'paid' | 'failed') => {
-      setActionError(null);
-      const result = await apiSimulateSandboxWebhook(resId, outcome);
-      await syncBootstrap();
-      return result;
-    },
-    [syncBootstrap],
-  );
-
-  const handleSignRentalAgreement = useCallback(
-    async (payload: { reservationId: number; signatureName: string; accepted: true }) => {
-      setActionError(null);
-      const res = await apiSignRentalAgreement(payload);
-      await syncBootstrap();
-      return res.agreement;
-    },
-    [syncBootstrap],
-  );
-
-  const handleSubmitVehicleInspection = useCallback(
-    async (payload: {
-      reservationId: number;
-      phase: 'checkout' | 'checkin';
-      fuelLevel: FuelLevel;
-      mileageKm: number;
-      damageNotes: string;
-      photos: string[];
-      lateFeePhp?: number;
-      damageChargePhp?: number;
-      chargeNotes?: string;
-    }) => {
-      setActionError(null);
-      const res = await apiSubmitVehicleInspection(payload);
-      await syncBootstrap();
-      return res;
-    },
-    [syncBootstrap],
-  );
-
   return {
     appReady,
     db: state,
@@ -806,10 +674,6 @@ export function useVeloRentController(onNavigateHome: () => void) {
     hasAdmin: state.hasAdmin,
     requiresInviteForAdminSignup: state.requiresInviteForAdminSignup,
     availabilitySlots: state.availabilitySlots,
-    agreements: state.agreements,
-    inspections: state.inspections,
-    documentAccessLogs: state.documentAccessLogs,
-    pilotTenantId: state.pilotTenantId,
     calendarReservations,
     visibleNotifications,
     popupNotification,
@@ -846,15 +710,5 @@ export function useVeloRentController(onNavigateHome: () => void) {
     handleSuperAdminEditFeedback,
     handleDeleteFeedback,
     handleResetBookingsAndCalendar,
-    handleRequestEmailVerification,
-    handleVerifyEmailCode,
-    handleRequestPasswordReset,
-    handleConfirmPasswordReset,
-    handleDeleteOwnAccount,
-    handleFetchPrivateDocument,
-    handleCreateGatewayCheckout,
-    handleSimulateSandboxWebhook,
-    handleSignRentalAgreement,
-    handleSubmitVehicleInspection,
   };
 }

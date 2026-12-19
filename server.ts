@@ -14,12 +14,7 @@ import customersHandler from './api/customers.ts';
 import notificationsHandler from './api/notifications.ts';
 import adminResetHandler from './api/admin-reset.ts';
 import veloBotHandler from './api/velobot.ts';
-import availabilityHandler from './api/availability.ts';
-import documentsHandler from './api/documents.ts';
-import agreementsHandler from './api/agreements.ts';
-import inspectionsHandler from './api/inspections.ts';
-import webhookPaymentHandler from './api/webhook-payment.ts';
-import { ensureSchema, getActiveDialect } from './server/db.ts';
+import { isTiDBConfigured, ensureSchema } from './server/db.ts';
 import type { UnifiedReq, UnifiedRes } from './server/httpAdapter.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,29 +36,14 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
   app.set('trust proxy', 1);
-  app.use(
-    express.json({
-      limit: '15mb',
-      verify: (req, _res, buf) => {
-        const expressReq = req as Request & { rawBody?: string };
-        if (expressReq.originalUrl?.startsWith('/api/webhooks/payment')) {
-          expressReq.rawBody = buf.toString('utf8');
-        }
-      },
-    }),
-  );
+  app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/bootstrap', wrapHandler(bootstrapHandler));
-  app.get('/api/availability', wrapHandler(availabilityHandler));
-  app.get('/api/documents', wrapHandler(documentsHandler));
   app.post('/api/auth', wrapHandler(authHandler));
   app.all('/api/profile', wrapHandler(profileHandler));
   app.all('/api/vehicles', wrapHandler(vehiclesHandler));
   app.all('/api/reservations', wrapHandler(reservationsHandler));
   app.all('/api/payments', wrapHandler(paymentsHandler));
-  app.post('/api/agreements', wrapHandler(agreementsHandler));
-  app.post('/api/inspections', wrapHandler(inspectionsHandler));
-  app.post('/api/webhooks/payment', wrapHandler(webhookPaymentHandler));
   app.all('/api/feedbacks', wrapHandler(feedbacksHandler));
   app.all('/api/customers', wrapHandler(customersHandler));
   app.patch('/api/notifications', wrapHandler(notificationsHandler));
@@ -93,13 +73,7 @@ async function startServer() {
   }
 
   app.listen(port, '0.0.0.0', () => {
-    const dialect = getActiveDialect();
-    const backendLabel =
-      dialect === 'postgres'
-        ? 'PostgreSQL'
-        : dialect === 'mysql'
-        ? 'TiDB Cloud'
-        : 'SQLite local store';
+    const backendLabel = isTiDBConfigured() ? 'TiDB Cloud' : 'SQLite local store';
     console.log(`VeloRent server listening on http://0.0.0.0:${port} (${backendLabel})`);
   });
 }

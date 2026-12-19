@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   AlertCircle,
-  ClipboardCheck,
-  FileSignature,
   FileText,
   Printer,
   RotateCcw,
@@ -13,11 +11,9 @@ import {
 import {
   Feedback,
   Payment,
-  RentalAgreement,
   Reservation,
   User,
   Vehicle,
-  VehicleInspection,
 } from '../types';
 import { countDays, formatPeso } from '../utils/rentalHelpers';
 import { Navbar } from '../components/Navbar';
@@ -30,8 +26,6 @@ interface BookingsPageProps {
   reservations: Reservation[];
   payments: Payment[];
   feedbacks: Feedback[];
-  agreements?: RentalAgreement[];
-  inspections?: VehicleInspection[];
   initialReceiptResId?: number | null;
   deepLinkTick?: number;
   onNavigate: (path: string) => void;
@@ -45,11 +39,6 @@ interface BookingsPageProps {
     comment: string;
     withDriver: boolean;
   }) => void;
-  onSignRentalAgreement?: (payload: {
-    reservationId: number;
-    signatureName: string;
-    accepted: true;
-  }) => Promise<RentalAgreement>;
 }
 
 const CANCEL_PRESET_REASONS = [
@@ -67,15 +56,12 @@ export function BookingsPage({
   reservations,
   payments,
   feedbacks,
-  agreements = [],
-  inspections = [],
   initialReceiptResId,
   deepLinkTick = 0,
   onNavigate,
   onLogout,
   onCancelReservation,
   onSubmitFeedback,
-  onSignRentalAgreement,
 }: BookingsPageProps) {
   const [payFilter, setPayFilter] = useState<
     'All' | 'Pending' | 'Verified' | 'Rejected' | 'Refunded'
@@ -87,11 +73,6 @@ export function BookingsPage({
   const [receiptResId, setReceiptResId] = useState<number | null>(
     initialReceiptResId ?? null,
   );
-  const [agreementResId, setAgreementResId] = useState<number | null>(null);
-  const [sigName, setSigName] = useState('');
-  const [sigAccepted, setSigAccepted] = useState(false);
-  const [sigBusy, setSigBusy] = useState(false);
-  const [sigErr, setSigErr] = useState('');
   const [cancelTargetRes, setCancelTargetRes] = useState<Reservation | null>(null);
   const [cancelPreset, setCancelPreset] = useState<string>(CANCEL_PRESET_REASONS[0]);
   const [cancelDetails, setCancelDetails] = useState('');
@@ -288,38 +269,11 @@ export function BookingsPage({
                                 <strong className={payment ? statusTone(payment.status) : 'text-[#5B606B]'}>
                                   {payment ? payment.status : 'Awaiting proof'}
                                 </strong>
-                                {payment?.webhookVerified ? ' (Webhook)' : ''} · Agreement:{' '}
-                                <strong
-                                  className={
-                                    agreements.some((a) => a.reservationId === res.id)
-                                      ? 'text-[#1E6B34]'
-                                      : 'text-[#B45309]'
-                                  }
-                                >
-                                  {agreements.some((a) => a.reservationId === res.id)
-                                    ? 'E-signed'
-                                    : 'Unsigned'}
-                                </strong>
                               </p>
                             </div>
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setAgreementResId(res.id);
-                                setSigName(user ? `${user.first} ${user.last}`.trim() : '');
-                                setSigAccepted(false);
-                                setSigErr('');
-                              }}
-                              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] hover:bg-[#F8F9FB] cursor-pointer"
-                            >
-                              <FileSignature className="h-3.5 w-3.5 text-[#6B47E9]" />
-                              {agreements.some((a) => a.reservationId === res.id)
-                                ? 'Contract'
-                                : 'Sign Agreement'}
-                            </button>
                             <button
                               type="button"
                               onClick={() => setReceiptResId(res.id)}
@@ -381,30 +335,6 @@ export function BookingsPage({
                             <strong className="text-[#1C1F26]">Owner note:</strong> {res.adminNote}
                           </div>
                         )}
-
-                        {(() => {
-                          const resInsp = inspections.filter((i) => i.reservationId === res.id);
-                          if (resInsp.length === 0) return null;
-                          return (
-                            <div className="rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] px-3.5 py-2.5 text-xs text-[#4A4F5A] space-y-1">
-                              <p className="inline-flex items-center gap-1.5 font-bold text-[#1C1F26]">
-                                <ClipboardCheck className="h-3.5 w-3.5 text-[#1E6B34]" />
-                                <span>Vehicle Condition Inspections</span>
-                              </p>
-                              {resInsp.map((insp) => (
-                                <p key={insp.id} className="text-[11px]">
-                                  <strong className="uppercase">{insp.phase}:</strong> Fuel {insp.fuelLevel} ·{' '}
-                                  {insp.mileageKm.toLocaleString()} km · Notes: {insp.damageNotes}
-                                  {(insp.lateFeePhp > 0 || insp.damageChargePhp > 0) && (
-                                    <span className="ml-1.5 font-semibold text-[#B3261E]">
-                                      (Charges: Late {formatPeso(insp.lateFeePhp)}, Damage {formatPeso(insp.damageChargePhp)})
-                                    </span>
-                                  )}
-                                </p>
-                              ))}
-                            </div>
-                          );
-                        })()}
 
                         {payment?.status === 'Rejected' && (
                           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-3.5 py-2.5 text-xs text-[#991B1B]">
@@ -517,18 +447,6 @@ export function BookingsPage({
                               </td>
                               <td className="px-4 py-3.5 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center justify-end gap-2">
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setAgreementResId(res.id);
-                                      setSigName(user ? `${user.first} ${user.last}`.trim() : '');
-                                      setSigAccepted(false);
-                                      setSigErr('');
-                                    }}
-                                    className="h-8 rounded-lg border border-[#D5D8DE] bg-white px-2.5 text-xs font-semibold text-[#1C1F26] hover:bg-[#F8F9FB] whitespace-nowrap shrink-0 cursor-pointer"
-                                  >
-                                    Contract
-                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => setReceiptResId(res.id)}
@@ -1067,18 +985,12 @@ export function BookingsPage({
                     )}
 
                     {/* Official Receipt Footer */}
-                    <div className="border-t border-dashed border-[#D5D8DE] pt-3 text-center text-[11px] text-[#5B606B] space-y-1">
+                    <div className="border-t border-dashed border-[#D5D8DE] pt-3 text-center text-[11px] text-[#5B606B]">
                       <p className="font-semibold text-[#1C1F26]">
                         VeloRent Car Rental Operations · Metro Manila, Philippines
                       </p>
-                      <p>
+                      <p className="mt-0.5">
                         Digital transaction receipt · Verified via VeloRent Portal ({receiptCode})
-                        {receiptPayment?.webhookVerified && receiptPayment.webhookEventId
-                          ? ` · Webhook ${receiptPayment.webhookEventId}`
-                          : ''}
-                      </p>
-                      <p className="text-[10px] text-[#7B8190]">
-                        Note: Official BIR-registered Sales Invoice / OR is issued directly by the partner vehicle dealer upon trip settlement. Support: support@velorent.ph
                       </p>
                     </div>
                   </div>
@@ -1272,158 +1184,6 @@ export function BookingsPage({
                   </button>
                 </div>
               </form>
-            </div>
-          </div>
-        );
-      })()}
-
-      {/* Rental Agreement E-Signature & Printable Contract Modal */}
-      {agreementResId !== null && user && (() => {
-        const agrRes = myReservations.find((r) => r.id === agreementResId);
-        if (!agrRes) return null;
-        const agrVeh = vehicles.find((v) => v.id === agrRes.vehicleId);
-        const existingAgr = agreements.find((a) => a.reservationId === agrRes.id) || null;
-        const contractText =
-          existingAgr?.agreementText ||
-          [
-            'VELORENT METRO MANILA — PILOT VEHICLE RENTAL AGREEMENT (TEMPLATE v1.0-PILOT)',
-            `Agreement Reference: VR-AGR-${agrRes.id}`,
-            '',
-            `1. PARTIES: Entered between the Partner Vehicle Owner/Dealer ("Lessor") and Renter "${user.first} ${user.last}" (Email: ${user.email}, LTO License: ${user.license || 'Pending'}, Contact: ${user.phone}) ("Lessee").`,
-            `2. VEHICLE: ${agrVeh ? `${agrVeh.year} ${agrVeh.brand} ${agrVeh.model} (${agrVeh.plateNumber})` : `Vehicle #${agrRes.vehicleId}`}, Pickup Hub: ${agrRes.pickupHub}.`,
-            `3. RENTAL TERM & RATES: Pickup ${agrRes.start} through Return ${agrRes.end}. Service Option: ${agrRes.withDriver ? 'With Driver' : 'Self-Drive'}. Total Agreed Rental Fee: ${formatPeso(agrRes.total)}.`,
-            '4. ELIGIBILITY & HANDOVER: Renter must maintain Verified LTO driver’s license and government ID status prior to key handover. Subleasing or unauthorized drivers are prohibited.',
-            '5. CONDITION, FUEL & RETURNS: Vehicle condition and fuel level are recorded at Check-Out and Check-In. Lessee covers traffic fines, tolls, late return fees, and trip-related damage.',
-            '6. DATA PRIVACY (RA 10173): Personal and verification records are processed solely for rental verification and booking safety. Support & DPO: support@velorent.ph / dpo@velorent.ph.',
-          ].join('\n');
-
-        return (
-          <div
-            role="dialog"
-            aria-modal="true"
-            onClick={() => setAgreementResId(null)}
-            className="receipt-print-backdrop fixed inset-0 z-50 flex items-center justify-center bg-black/55 px-4 py-6"
-          >
-            <div
-              onClick={(e) => e.stopPropagation()}
-              className="receipt-print-shell flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#D5D8DE] bg-white shadow-2xl"
-            >
-              <div className="no-print flex items-center justify-between border-b border-[#ECEDF2] bg-[#F8F9FB] px-5 py-3 text-xs">
-                <span className="font-semibold text-[#1C1F26]">
-                  Rental Agreement · Reservation #{agrRes.id}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setAgreementResId(null)}
-                  className="rounded-lg p-1 text-[#5B606B] hover:bg-[#ECEDF2] cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              <div className="flex-1 overflow-y-auto p-6">
-                <div id="velorent-printable-agreement" className="space-y-4 text-xs text-[#1C1F26]">
-                  <div className="border-b-2 border-[#6B47E9] pb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="font-display text-lg font-extrabold">VeloRent Vehicle Rental Agreement</p>
-                      <p className="text-[11px] text-[#5B606B]">
-                        Agreement VR-AGR-{agrRes.id} · Template {existingAgr?.templateVersion || 'v1.0-pilot'}
-                      </p>
-                    </div>
-                    <span
-                      className={`font-semibold ${
-                        existingAgr ? 'text-[#1E6B34]' : 'text-[#B45309]'
-                      }`}
-                    >
-                      {existingAgr ? 'Signed & Timestamped' : 'Awaiting Renter E-Signature'}
-                    </span>
-                  </div>
-
-                  <pre className="whitespace-pre-wrap rounded-xl border border-[#E2E5EC] bg-[#F8F9FB] p-4 font-sans text-xs leading-relaxed text-[#2F3440]">
-                    {contractText}
-                  </pre>
-
-                  {existingAgr ? (
-                    <div className="rounded-xl border border-[#B7DFC2] bg-[#F4FBF6] p-4 space-y-1">
-                      <p className="font-bold text-[#1E6B34]">Electronic Signature Captured</p>
-                      <p>
-                        Signed by: <strong className="font-display">{existingAgr.signatureData}</strong> ({existingAgr.signerName})
-                      </p>
-                      <p className="font-mono-num text-[11px] text-[#5B606B]">
-                        Timestamp: {new Date(existingAgr.signedAt).toLocaleString()}
-                      </p>
-                    </div>
-                  ) : onSignRentalAgreement ? (
-                    <div className="no-print rounded-xl border border-[#D8CEF9] bg-[#FAF8FF] p-4 space-y-3">
-                      <p className="font-bold text-[#1C1F26]">E-Sign Rental Agreement</p>
-                      <div>
-                        <label className="mb-1 block text-[11px] font-semibold text-[#5B606B]">
-                          Type your full legal name as electronic signature
-                        </label>
-                        <input
-                          type="text"
-                          value={sigName}
-                          onChange={(e) => setSigName(e.target.value)}
-                          placeholder={`${user.first} ${user.last}`}
-                          className="h-9 w-full rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs"
-                        />
-                      </div>
-                      <label className="flex items-start gap-2 text-xs text-[#4A4F5A] cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={sigAccepted}
-                          onChange={(e) => setSigAccepted(e.target.checked)}
-                          className="mt-0.5 h-4 w-4 accent-[#6B47E9]"
-                        />
-                        <span>
-                          I have read and agree to the Vehicle Rental Agreement terms, fuel/condition policy, and RA 10173 privacy terms.
-                        </span>
-                      </label>
-                      {sigErr && <p className="text-xs text-[#B3261E]">{sigErr}</p>}
-                      <button
-                        type="button"
-                        disabled={sigBusy || !sigAccepted || sigName.trim().length < 2}
-                        onClick={async () => {
-                          setSigErr('');
-                          setSigBusy(true);
-                          try {
-                            await onSignRentalAgreement({
-                              reservationId: agrRes.id,
-                              signatureName: sigName.trim(),
-                              accepted: true,
-                            });
-                          } catch (err) {
-                            setSigErr(err instanceof Error ? err.message : 'Unable to save e-signature.');
-                          } finally {
-                            setSigBusy(false);
-                          }
-                        }}
-                        className="h-9 rounded-lg bg-[#6B47E9] px-4 text-xs font-semibold text-white hover:bg-[#5935D6] disabled:opacity-50 cursor-pointer"
-                      >
-                        {sigBusy ? 'Signing...' : 'Confirm & E-sign Agreement'}
-                      </button>
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-
-              <div className="no-print flex flex-wrap items-center justify-end gap-2 border-t border-[#ECEDF2] bg-[#F8F9FB] px-6 py-3.5">
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#1C1F26] px-4 text-xs font-semibold text-white hover:bg-[#2F3440] cursor-pointer"
-                >
-                  <Printer className="h-3.5 w-3.5" />
-                  <span>Print / Save PDF Contract</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAgreementResId(null)}
-                  className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-4 text-xs font-semibold text-[#1C1F26] cursor-pointer"
-                >
-                  Close
-                </button>
-              </div>
             </div>
           </div>
         );

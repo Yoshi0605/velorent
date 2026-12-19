@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import { MotionConfig } from 'motion/react';
 import { HomePage } from './pages/HomePage';
 import { VehicleDetailsPage } from './pages/VehicleDetailsPage';
@@ -57,9 +57,6 @@ export default function App() {
     currentUser,
     hasAdmin,
     requiresInviteForAdminSignup,
-    agreements,
-    inspections,
-    documentAccessLogs,
     calendarReservations,
     visibleNotifications,
     popupNotification,
@@ -96,16 +93,6 @@ export default function App() {
     handleSuperAdminEditFeedback,
     handleDeleteFeedback,
     handleResetBookingsAndCalendar,
-    handleRequestEmailVerification,
-    handleVerifyEmailCode,
-    handleRequestPasswordReset,
-    handleConfirmPasswordReset,
-    handleDeleteOwnAccount,
-    handleFetchPrivateDocument,
-    handleCreateGatewayCheckout,
-    handleSimulateSandboxWebhook,
-    handleSignRentalAgreement,
-    handleSubmitVehicleInspection,
   } = controller;
 
   const isBootingProtectedRoute =
@@ -114,30 +101,6 @@ export default function App() {
       pathname === '/bookings' ||
       pathname === '/profile' ||
       pathname.startsWith('/admin'));
-
-  useEffect(() => {
-    let title = 'VeloRent – Verified Vehicle Rentals Across Metro Manila';
-    if (pathname.startsWith('/vehicle/')) {
-      const id = Number(pathname.replace('/vehicle/', ''));
-      const found = db.vehicles.find((v) => v.id === id);
-      title = found
-        ? `${found.brand} ${found.model} (${found.year}) – VeloRent`
-        : 'Vehicle Details – VeloRent';
-    } else if (pathname.startsWith('/checkout/')) {
-      title = 'Checkout – VeloRent';
-    } else if (pathname === '/bookings') {
-      title = 'My Bookings – VeloRent';
-    } else if (pathname === '/profile') {
-      title = 'Driver Verification & Profile – VeloRent';
-    } else if (pathname === '/login') {
-      title = 'Log In – VeloRent';
-    } else if (pathname === '/signup') {
-      title = 'Create Account – VeloRent';
-    } else if (pathname.startsWith('/admin')) {
-      title = 'Dealer & Staff Portal – VeloRent';
-    }
-    document.title = title;
-  }, [pathname, db.vehicles]);
 
   const renderPage = () => {
     if (isBootingProtectedRoute) {
@@ -189,13 +152,9 @@ export default function App() {
           vehicles={db.vehicles}
           reservations={calendarReservations}
           payments={db.payments}
-          agreements={agreements}
           onNavigate={navigate}
           onLogout={handleLogout}
           onSubmitPayment={handleSubmitPayment}
-          onCreateGatewayCheckout={handleCreateGatewayCheckout}
-          onSimulateSandboxWebhook={handleSimulateSandboxWebhook}
-          onSignRentalAgreement={handleSignRentalAgreement}
         />
       );
     }
@@ -209,15 +168,12 @@ export default function App() {
           reservations={db.reservations}
           payments={db.payments}
           feedbacks={db.feedbacks}
-          agreements={agreements}
-          inspections={inspections}
           initialReceiptResId={receiptParam ? Number(receiptParam) : null}
           deepLinkTick={navTick}
           onNavigate={navigate}
           onLogout={handleLogout}
           onCancelReservation={handleCancelReservation}
           onSubmitFeedback={handleSubmitFeedback}
-          onSignRentalAgreement={handleSignRentalAgreement}
         />
       );
     }
@@ -231,10 +187,6 @@ export default function App() {
           onLogout={handleLogout}
           onUpdateProfile={handleUpdateProfile}
           onChangePassword={handleChangePassword}
-          onRequestEmailVerification={handleRequestEmailVerification}
-          onVerifyEmailCode={handleVerifyEmailCode}
-          onDeleteOwnAccount={handleDeleteOwnAccount}
-          onFetchPrivateDocument={handleFetchPrivateDocument}
         />
       );
     }
@@ -246,8 +198,6 @@ export default function App() {
           onNavigate={navigate}
           onLogout={handleLogout}
           onLogin={handleLogin}
-          onRequestPasswordReset={handleRequestPasswordReset}
-          onConfirmPasswordReset={handleConfirmPasswordReset}
         />
       );
     }
@@ -276,9 +226,6 @@ export default function App() {
           reservations={db.reservations}
           payments={db.payments}
           feedbacks={db.feedbacks}
-          agreements={agreements}
-          inspections={inspections}
-          documentAccessLogs={documentAccessLogs}
           initialTab={adminTabParam || undefined}
           initialRecordId={adminIdParam ? Number(adminIdParam) : null}
           deepLinkTick={navTick}
@@ -297,8 +244,6 @@ export default function App() {
           onDeletePayment={handleDeletePayment}
           onUpdateCustomerBan={handleUpdateCustomerBan}
           onVerifyCustomerLicense={handleVerifyCustomerLicense}
-          onFetchPrivateDocument={handleFetchPrivateDocument}
-          onSubmitVehicleInspection={handleSubmitVehicleInspection}
           onEditUser={handleSuperAdminEditUser}
           onDeleteUser={handleDeleteUser}
           onEditFeedback={handleSuperAdminEditFeedback}
@@ -343,7 +288,7 @@ export default function App() {
         {actionError && (
           <div
             role="alert"
-            className="no-print fixed top-4 left-1/2 z-[90] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] shadow-lg"
+            className="no-print fixed bottom-4 left-4 z-[90] flex max-w-md items-center gap-3 rounded-xl border border-[#F2C6C2] bg-[#FEF2F2] px-4 py-3 text-xs text-[#991B1B] shadow-lg"
           >
             <span className="flex-1">{actionError}</span>
             <button

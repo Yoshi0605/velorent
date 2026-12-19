@@ -1,7 +1,5 @@
 import {
-  createGatewayCheckout,
   deletePayment,
-  simulateSandboxWebhook,
   submitPayment,
   superAdminUpdatePayment,
   updatePaymentStatus,
@@ -9,7 +7,7 @@ import {
 import {
   getQueryParam,
   parseJsonBody,
-  requireAuthorizedUser,
+  requireAuthenticatedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -17,30 +15,10 @@ import {
 
 export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise<void> {
   try {
-    const allowedRoles =
-      req.method === 'PUT' || req.method === 'DELETE'
-        ? (['super_admin'] as const)
-        : req.method === 'PATCH'
-        ? (['staff'] as const)
-        : (['renter', 'staff'] as const);
-    const { user } = await requireAuthorizedUser(req, {
-      allowedRoles: [...allowedRoles],
-    });
+    const { user } = await requireAuthenticatedUser(req, true);
 
     if (req.method === 'POST') {
       const body = parseJsonBody(req);
-      if (body.action === 'create_gateway_checkout') {
-        const result = await createGatewayCheckout(user, body);
-        res.status(201).json(result);
-        return;
-      }
-      if (body.action === 'simulate_webhook') {
-        const resId = Number(body.resId);
-        const outcome = body.outcome === 'failed' ? 'failed' : 'paid';
-        const result = await simulateSandboxWebhook(user, resId, outcome);
-        res.status(200).json(result);
-        return;
-      }
       const payment = await submitPayment(user, body);
       res.status(201).json({ payment });
       return;

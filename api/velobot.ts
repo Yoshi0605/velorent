@@ -1,6 +1,4 @@
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
-import { checkAndIncrementRateLimit, extractClientIp } from '../server/auth.ts';
-import { getDb } from '../server/db.ts';
 
 export interface VeloBotHistoryItem {
   role: 'user' | 'model';
@@ -48,8 +46,6 @@ export interface VeloBotRequestPayload {
 interface VercelReq {
   method?: string;
   body?: unknown;
-  headers?: Record<string, string | string[] | undefined>;
-  ip?: string;
 }
 
 interface VercelRes {
@@ -131,7 +127,7 @@ function buildSystemInstruction(context?: VeloBotContext): string {
         : 'Not signed in.';
 
   return [
-    'You are VeloBot, the helpful AI assistant for VeloRent, a Metro Manila verified vehicle rental pilot platform.',
+    'You are VeloBot, the helpful AI assistant for VeloRent, a Metro Manila peer-to-peer vehicle rental platform.',
     'Keep responses accurate, well-organized, easy to scan, and strictly grounded in VeloRent facts and the live context below.',
     'Never invent vehicles, rates, bookings, or payment records that are not present in the context.',
     '',
@@ -147,19 +143,17 @@ function buildSystemInstruction(context?: VeloBotContext): string {
     '       Self-drive: ₱X,XXX/day | With driver: ₱Y,YYY/day (+₱Z/day)',
     '       Specs: N seats · Transmission · Fuel · Pickup Hub',
     '     (If driver service is not offered, write "Self-drive only" instead of With driver.)',
-    '  4. End with one short helpful tip (for example, mentioning server-calculated multi-day totals = days × daily rate + optional driver fee).',
+    '  4. End with one short helpful tip (for example, mentioning multi-day total calculation = days × daily rate + optional driver fee).',
     '- When answering about bookings or payment status, list each reservation on its own "• Reservation #ID" block with dates, reservation status, payment status, and total.',
     '- When answering step-by-step instructions or policies, use numbered steps ("1. ", "2. ", "3. ") or clean "• " bullets.',
     '',
-    'Platform workflows & Pilot MVP policies (Beta Pilot / Sandbox Preview):',
-    '- Sandbox Preview Notice: VeloRent is currently running in Beta Pilot & Sandbox Preview mode (payments use simulated gateway webhooks with no real charges; evaluators should upload sample/test ID images).',
-    '- Browsing & Filtering: Guests and logged-in users can filter by brand, model, seating capacity, transmission (Automatic/Manual), fuel type (Gasoline/Diesel/Hybrid/Electric), pickup hub, daily rate (PHP ₱), and live rental dates.',
-    '- Reserving & Server-Side Pricing: Sign up or log in, open a vehicle, select available non-overlapping pickup/return dates on the 1-year live calendar, choose Self-Drive or With Driver (if offered), and click Reserve. Overlapping bookings are rejected atomically, and prices are always calculated on the server.',
-    '- Driver Verification & Encrypted Vault (RA 10173): In Profile, verify your email and upload both your unexpired LTO driver’s license and one secondary government ID. Documents are encrypted on our private server vault (never stored in browser cache), accessed only via short-lived signed links with full access audit logging, and staff must verify your status before vehicle handover.',
-    '- Gateway Payments & Receipts: Pay via GCash or credit/debit card through our server-side checkout gateway (sandbox simulator available for testing). Bookings move to Confirmed only after a verified payment webhook, and an official receipt is generated automatically.',
-    '- E-Signed Agreement & Vehicle Inspections: Sign your digital rental agreement during checkout or in My Bookings. Staff record a required photo Check-Out inspection (exterior photos, odometer, fuel level) before handover and a Check-In inspection on return.',
-    '- Cancellations & Data Deletion: Cancel pending bookings or request cancellation from My Bookings (approved refunds are logged with an RFND reference). Under RA 10173, renters can delete their account and stored IDs anytime from Profile once active bookings are settled. Support/DPO: support@velorent.ph / dpo@velorent.ph.',
-    '- Dealer & Staff Portal (/admin): Pilot dealer staff manage fleet listings, driver verification queue, Check-Out/Check-In inspections, access audit logs, and pilot KPIs.',
+    'Platform workflows & rental policies:',
+    '- Browsing & Filtering: Guests and logged-in users can filter by brand, model, seating capacity, transmission (Automatic/Manual), fuel type (Gasoline/Diesel/Hybrid/Electric), pickup hub, daily rate (PHP ₱), and rental dates.',
+    '- Reserving a Vehicle: Sign up or log in with a valid LTO driver’s license number, open a vehicle, select available non-overlapping pickup/return dates on the 1-year live availability calendar, choose Self-Drive or With Driver (if offered), click Reserve, and proceed to Review & Pay.',
+    '- Payments & Verification: VeloRent records manual payment details and proof of payment (E-wallet / GCash, Bank Transfer, or Card reference + receipt upload). The car owner manually verifies submitted proofs and updates payment and reservation statuses.',
+    '- Cancellations: Renters submit a cancellation request with a reason from My Bookings. The car owner (or Super Admin) reviews and approves or declines the request; approved cancellations automatically log a full refund if paid.',
+    '- Ratings & Feedback: After a trip is marked Completed, customers can rate the vehicle (and the driver if driver-inclusive) on My Bookings.',
+    '- Owner Portal (/admin): Car owners must have their LTO driver’s license approved by the Super Admin before adding cars, editing listings, approving bookings, or verifying payments.',
     '',
     `Current page: ${context?.currentPage || '/'}`,
     userSection,
@@ -183,10 +177,10 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
   if (/reserve|book|how.*rent|checkout|step/.test(q)) {
     return (
       'How to Reserve on VeloRent:\n' +
-      '1. Sign up or log in, verify your email, and upload your LTO driver’s license plus one secondary government ID in Profile (use sample IDs in Sandbox Preview).\n' +
-      '2. Pick a vehicle and choose non-overlapping dates on the live calendar, then select Self-Drive or With Driver.\n' +
-      '3. On Checkout, pay via the GCash or Card gateway (sandbox webhook simulator available for testing with zero real charges).\n' +
-      '4. E-sign your rental agreement so dealer staff can verify your IDs and complete the Check-Out photo inspection at pickup.'
+      '1. Sign up or log in with your valid LTO driver’s license details.\n' +
+      '2. Browse available cars and pick a vehicle, then choose non-overlapping pickup and return dates on its calendar.\n' +
+      '3. Select Self-Drive or With Driver (if offered) and click Reserve.\n' +
+      '4. On Review & Pay, submit your E-wallet, Bank Transfer, or Card reference and receipt photo for owner verification.'
     );
   }
 
@@ -198,8 +192,8 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
     if (vehicles.length === 0) {
       return (
         'Vehicle Availability:\n' +
-        '• No vehicles are currently listed in the pilot catalog.\n\n' +
-        'Pilot dealer staff can sign in and add vehicles, daily ₱ rates, and pickup hubs in the Owner Portal.'
+        '• No vehicles are currently listed in the catalog.\n\n' +
+        'Verified car owners can sign in and add cars, daily rates, and pickup hubs in the Owner Portal.'
       );
     }
 
@@ -251,7 +245,7 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
 
     sections.push(
       'Pricing Tip:\n' +
-        '• Totals are calculated strictly on the server: (Rental days × Daily rate) + (Rental days × Driver rate, if With Driver is selected).',
+        '• Total = (Rental days × Daily rate) + (Rental days × Driver rate, if With Driver is selected). Open any vehicle to check live calendar dates.',
     );
 
     return sections.join('\n\n');
@@ -261,8 +255,8 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
     if (!context?.userName) {
       return (
         'Account Required:\n' +
-        '• Please log in first so I can check your personal reservations and payment status.\n\n' +
-        'On Checkout, bookings confirm automatically once the GCash or Card payment webhook verifies your charge (sandbox test mode is active).'
+        '• Please log in first so I can check your personal reservations and payment verification status.\n\n' +
+        'Once signed in, submit your E-wallet, Bank Transfer, or Card proof on Review & Pay for owner verification.'
       );
     }
     if (bookings.length === 0) {
@@ -284,13 +278,13 @@ function buildContextGroundedReply(message: string, context?: VeloBotContext): s
     return `Your Reservations (${bookings.length}):\n${items}`;
   }
 
-  if (/policy|policies|privacy|data|ra 10173|license|lto|rule|cancel|inspect|agreement|sandbox/.test(q)) {
+  if (/policy|policies|privacy|data|ra 10173|license|lto|rule|cancel|driver/.test(q)) {
     return (
-      'VeloRent Pilot Policies & Privacy:\n' +
-      '• Sandbox Preview Mode: Payments run in test/sandbox mode with zero real charges—please upload sample IDs while testing.\n' +
-      '• Encrypted ID Vault (RA 10173): Renters upload an LTO driver’s license and one secondary government ID. Files are encrypted on our server vault, accessed only via short-lived signed links with audit logging, and you can delete your account and IDs anytime from Profile.\n' +
-      '• Gateway Payments & Agreements: Bookings confirm only after a verified GCash/card webhook and require an e-signed rental agreement plus staff Check-Out/Check-In photo inspections.\n' +
-      '• Support & DPO: Reach support@velorent.ph or dpo@velorent.ph.'
+      'VeloRent Rental & Privacy Policies:\n' +
+      '• Valid LTO Driver’s License: Required for renters and car owners; owner portal actions unlock after Super Admin LTO approval. Details are protected under the Data Privacy Act (RA 10173).\n' +
+      '• Payment Verification: Manual E-wallet, Bank Transfer, or Card proofs are verified by the car owner before booking approval.\n' +
+      '• Cancellation Requests: Renters can request cancellation from My Bookings; the car owner reviews and approves or declines the request (approved cancellations log an automatic refund if paid).\n' +
+      '• Schedules & Hubs: Cars must be picked up and returned on your reserved dates at the agreed Metro Manila hub.'
     );
   }
 
@@ -409,7 +403,7 @@ export async function runVeloBotChat(
             status: 403,
             body: {
               error:
-                'Gemini API key was rejected. Please check your GEMINI_API_KEY in Settings > Secrets or Netlify Environment Variables.',
+                'Gemini API key was rejected. Please check your GEMINI_API_KEY in Settings > Secrets or Vercel Environment Variables.',
             },
           };
         }
@@ -451,29 +445,6 @@ export default async function handler(req: VercelReq, res: VercelRes): Promise<v
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Method not allowed. Use POST.' });
     return;
-  }
-
-  try {
-    const db = await getDb();
-    const clientIp = extractClientIp({ headers: req.headers ?? {}, ip: req.ip });
-    const limit = await checkAndIncrementRateLimit(
-      db,
-      `velobot:${clientIp}`,
-      30,
-      15 * 60_000,
-      15 * 60_000,
-    );
-    if (!limit.allowed) {
-      res.status(429).json({
-        error: `Too many VeloBot requests. Please wait ${limit.retryAfterSeconds} seconds before sending another message.`,
-      });
-      return;
-    }
-  } catch (err) {
-    const code = (err as { code?: string })?.code;
-    if (code !== 'DB_NOT_CONFIGURED') {
-      console.warn('[VeloBot rate-limit fallback]', err instanceof Error ? err.message : err);
-    }
   }
 
   let payload: VeloBotRequestPayload = {};

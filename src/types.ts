@@ -1,33 +1,17 @@
-export const PILOT_TENANT_ID = 'pilot-metro-manila';
-
 export type UserRole = 'customer' | 'admin' | 'super_admin';
 
 export function isAdminRole(role?: UserRole | null): boolean {
   return role === 'admin' || role === 'super_admin';
 }
 
-export function isStaffRole(role?: UserRole | null): boolean {
-  return isAdminRole(role);
-}
-
 export function isSuperAdminRole(role?: UserRole | null): boolean {
   return role === 'super_admin';
-}
-
-export function getPilotClaimRole(role?: UserRole | null): 'renter' | 'staff' {
-  return isAdminRole(role) ? 'staff' : 'renter';
 }
 
 export type TransmissionType = 'Automatic' | 'Manual';
 export type FuelType = 'Gasoline' | 'Diesel' | 'Electric' | 'Hybrid';
 export type VehicleCategory = 'Sedan' | 'SUV' | 'MPV' | 'Van' | 'Hatchback';
 export type AvailabilityStatus = 'Available' | 'Unavailable';
-export type LicenseVerificationStatus =
-  | 'Verified'
-  | 'Pending'
-  | 'Rejected'
-  | 'Resubmission Requested'
-  | 'Not uploaded';
 
 export interface VehicleGallery {
   front?: string;
@@ -38,7 +22,6 @@ export interface VehicleGallery {
 
 export interface Vehicle {
   id: number;
-  tenantId?: string;
   ownerId?: number;
   brand: string;
   model: string;
@@ -63,7 +46,6 @@ export interface Vehicle {
 
 export interface User {
   id: number;
-  tenantId?: string;
   first: string;
   last: string;
   email: string;
@@ -72,25 +54,11 @@ export interface User {
   license: string;
   licenseExpiry?: string;
   licenseFileName?: string;
-  /** Upload-only field; never returned in bootstrap payloads or persisted in client storage */
   licenseDataUrl?: string;
-  licenseStatus?: LicenseVerificationStatus;
-  govIdType?: string;
-  govIdNumber?: string;
-  govIdFileName?: string;
-  /** Upload-only field; never returned in bootstrap payloads or persisted in client storage */
-  govIdDataUrl?: string;
-  hasLicenseDoc?: boolean;
-  hasGovIdDoc?: boolean;
-  verificationNotes?: string;
-  verificationSubmittedAt?: string;
-  verifiedAt?: string;
-  emailVerified?: boolean;
-  privacyConsentAt?: string;
+  licenseStatus?: 'Verified' | 'Pending' | 'Not uploaded';
   dob?: string;
   address?: string;
   role: UserRole;
-  pilotRole?: 'renter' | 'staff';
   banned: boolean;
   banReason?: string;
   banRemarks?: string;
@@ -110,7 +78,6 @@ export type ReservationStatus =
 
 export interface Reservation {
   id: number;
-  tenantId?: string;
   userId: number;
   vehicleId: number;
   start: string;
@@ -136,11 +103,9 @@ export interface AvailabilitySlot {
 
 export type PaymentMethod = 'E-wallet' | 'Credit/Debit Card' | 'Bank transfer';
 export type PaymentStatus = 'Verified' | 'Pending' | 'Rejected' | 'Refunded';
-export type GatewayProvider = 'paymongo' | 'xendit' | 'sandbox' | 'manual';
 
 export interface Payment {
   id: number;
-  tenantId?: string;
   resId: number;
   userId: number;
   method: PaymentMethod;
@@ -156,18 +121,11 @@ export interface Payment {
   refundAmount?: number;
   refundRef?: string;
   refundedAt?: string;
-  gatewayProvider?: GatewayProvider;
-  gatewayCheckoutId?: string;
-  gatewayStatus?: 'awaiting_webhook' | 'paid' | 'failed' | 'manual';
-  webhookVerified?: boolean;
-  webhookEventId?: string;
-  verifiedAt?: string;
   submittedAt: string;
 }
 
 export interface Feedback {
   id: number;
-  tenantId?: string;
   reservationId: number;
   vehicleId: number;
   userId: number;
@@ -190,7 +148,6 @@ export type NotificationKind =
 
 export interface AppNotification {
   id: string;
-  tenantId?: string;
   recipientUserId?: number;
   recipientRole: 'customer' | 'admin';
   title: string;
@@ -201,49 +158,6 @@ export interface AppNotification {
   link: string;
   read: boolean;
   createdAt: string;
-}
-
-export interface RentalAgreement {
-  id: number;
-  tenantId: string;
-  reservationId: number;
-  templateVersion: string;
-  agreementText: string;
-  signerUserId: number;
-  signerName: string;
-  signatureData: string;
-  signedAt: string;
-}
-
-export type FuelLevel = 'Empty' | '1/4' | '1/2' | '3/4' | 'Full';
-
-export interface VehicleInspection {
-  id: number;
-  tenantId: string;
-  reservationId: number;
-  phase: 'checkout' | 'checkin';
-  inspectorUserId: number;
-  inspectorName: string;
-  fuelLevel: FuelLevel;
-  mileageKm: number;
-  damageNotes: string;
-  photos: string[];
-  lateFeePhp: number;
-  damageChargePhp: number;
-  chargeNotes?: string;
-  recordedAt: string;
-}
-
-export interface DocumentAccessLog {
-  id: number;
-  tenantId: string;
-  targetUserId: number;
-  docType: 'license' | 'gov_id';
-  accessedByUserId: number;
-  accessedByEmail: string;
-  accessedByRole: string;
-  action: string;
-  accessedAt: string;
 }
 
 export interface VeloRentDB {
@@ -260,8 +174,4 @@ export interface BootstrapResponse extends VeloRentDB {
   hasAdmin: boolean;
   requiresInviteForAdminSignup: boolean;
   availabilitySlots: AvailabilitySlot[];
-  agreements: RentalAgreement[];
-  inspections: VehicleInspection[];
-  documentAccessLogs: DocumentAccessLog[];
-  pilotTenantId: string;
 }

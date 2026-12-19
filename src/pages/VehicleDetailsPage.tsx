@@ -3,8 +3,7 @@ import { ArrowLeft, Calendar, Star } from 'lucide-react';
 import { Feedback, Reservation, User, Vehicle } from '../types';
 import {
   METRO_MANILA_HUBS,
-  calculateRentalPrice,
-  focusFieldById,
+  countDays,
   formatPeso,
   getOneYearLaterISO,
   getTodayISO,
@@ -180,18 +179,10 @@ export function VehicleDetailsPage({
     );
   }
 
-  const pricing = calculateRentalPrice({
-    start,
-    end,
-    rate: vehicle.rate,
-    driverRate: vehicle.driverRate,
-    withDriverAvailable: vehicle.withDriverAvailable,
-    withDriver,
-  });
-  const days = pricing.days;
-  const baseTotal = pricing.baseTotal;
-  const driverTotal = pricing.driverFeeTotal;
-  const grandTotal = pricing.total;
+  const days = countDays(start, end);
+  const baseTotal = days * vehicle.rate;
+  const driverTotal = withDriver && vehicle.withDriverAvailable ? days * vehicle.driverRate : 0;
+  const grandTotal = baseTotal + driverTotal;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -206,29 +197,20 @@ export function VehicleDetailsPage({
       setErrorMsg('Your account is currently restricted from making new reservations.');
       return;
     }
-    if (!start) {
-      setErrorMsg('Please choose a pick-up date.');
-      focusFieldById('book-start');
-      return;
-    }
-    if (!end) {
-      setErrorMsg('Please choose a return date.');
-      focusFieldById('book-end');
+    if (!start || !end) {
+      setErrorMsg('Please choose both pick-up and return dates.');
       return;
     }
     if (start < today) {
       setErrorMsg('Pick-up date cannot be in the past.');
-      focusFieldById('book-start');
       return;
     }
     if (start > maxBookingDate || end > maxBookingDate) {
       setErrorMsg(`Booking dates can only be scheduled up to 1 year in advance (through ${maxBookingDate}).`);
-      focusFieldById(start > maxBookingDate ? 'book-start' : 'book-end');
       return;
     }
     if (end < start) {
       setErrorMsg('Return date must be on or after the pick-up date.');
-      focusFieldById('book-end');
       return;
     }
     if (vehicle.available !== 'Available') {

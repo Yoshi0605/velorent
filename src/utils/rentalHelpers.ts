@@ -45,43 +45,6 @@ export function countDays(start: string, end: string): number {
   return Math.round((e.getTime() - s.getTime()) / 86400000) + 1;
 }
 
-export interface RentalPriceBreakdown {
-  days: number;
-  dailyRate: number;
-  driverDailyRate: number;
-  useDriver: boolean;
-  baseTotal: number;
-  driverFeeTotal: number;
-  total: number;
-}
-
-export function calculateRentalPrice(params: {
-  start: string;
-  end: string;
-  rate: number;
-  driverRate?: number;
-  withDriverAvailable?: boolean;
-  withDriver?: boolean;
-}): RentalPriceBreakdown {
-  const days = countDays(params.start, params.end);
-  const dailyRate = Math.max(0, Math.round(Number(params.rate) || 0));
-  const useDriver = Boolean(params.withDriver && params.withDriverAvailable);
-  const driverDailyRate = useDriver
-    ? Math.max(0, Math.round(Number(params.driverRate) || 0))
-    : 0;
-  const baseTotal = days * dailyRate;
-  const driverFeeTotal = days * driverDailyRate;
-  return {
-    days,
-    dailyRate,
-    driverDailyRate,
-    useDriver,
-    baseTotal,
-    driverFeeTotal,
-    total: baseTotal + driverFeeTotal,
-  };
-}
-
 export function expandDateRange(start: string, end: string): string[] {
   if (!start || !end || end < start) return [];
   const dates: string[] = [];
@@ -503,16 +466,5 @@ export function validateCardExpiry(rawExpiry: string): string | null {
   }
   return null;
 }
-export function focusFieldById(elementId: string): void {
-  if (typeof document === 'undefined') return;
-  const el = document.getElementById(elementId);
-  if (!el) return;
-  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  if (typeof (el as HTMLElement).focus === 'function') {
-    try {
-      (el as HTMLElement).focus({ preventScroll: true });
-    } catch {
-      (el as HTMLElement).focus();
-    }
-  }
-}
+
+

@@ -6,11 +6,8 @@ import {
   RotateCcw,
   ShieldCheck,
   CalendarCheck,
+  UserCheck,
   FileCheck2,
-  CreditCard,
-  ChevronDown,
-  Mail,
-  Star,
 } from 'lucide-react';
 import { Feedback, FuelType, isAdminRole, Reservation, TransmissionType, User, Vehicle } from '../types';
 import {
@@ -36,101 +33,74 @@ interface HomePageProps {
 }
 
 const ITEMS_PER_PAGE = 6;
-const MAX_PRICE_CEILING = 10000;
+const MAX_PRICE_CEILING = 5000;
 
 const RENTER_STEPS = [
   {
     num: '01',
-    title: 'Browse & pick live dates',
-    desc: 'Filter Metro Manila cars by seats, transmission, fuel type, pickup hub, and upfront ₱ daily rates.',
+    title: 'Browse & compare cars',
+    desc: 'Filter available cars by seats, transmission, fuel type, pickup hub, and clear ₱ daily rates.',
   },
   {
     num: '02',
-    title: 'Verify license & gov ID',
-    desc: 'Upload your LTO driver’s license and one secondary ID into our encrypted, access-logged vault.',
+    title: 'Pick dates & drive option',
+    desc: 'Choose open dates on the live calendar and pick self-drive or a car with a driver.',
   },
   {
     num: '03',
-    title: 'Pay via GCash or card',
-    desc: 'Complete checkout through our payment gateway—bookings confirm automatically with an official receipt.',
+    title: 'Send payment details',
+    desc: 'Pay via e-wallet, bank transfer, or card and submit your reference number right on your booking.',
   },
   {
     num: '04',
-    title: 'E-sign, inspect & drive',
-    desc: 'Sign your rental agreement, log the photo check-out at pickup, and review your trip upon check-in.',
+    title: 'Pick up & rate your trip',
+    desc: 'Meet at your chosen pickup hub and rate the car and driver once your trip is complete.',
   },
 ];
 
-const DEALER_STEPS = [
+const OWNER_STEPS = [
   {
     num: '01',
-    title: 'Onboard your pilot fleet',
-    desc: 'Manage 10–30 Metro Manila vehicles with daily ₱ rates, optional driver pricing, and calendar blockouts.',
+    title: 'List your car',
+    desc: 'Add your car details, photos, daily rate, pickup hub, and open calendar dates.',
   },
   {
     num: '02',
-    title: 'Verify renter IDs safely',
-    desc: 'Review LTO licenses and government IDs via short-lived encrypted links before approving vehicle handover.',
+    title: 'Verify payment',
+    desc: 'Check the renter’s payment reference and receipt before approving the trip.',
   },
   {
     num: '03',
-    title: 'Webhook-verified bookings',
-    desc: 'Accept GCash and card payments confirmed automatically by the gateway—no manual receipt chasing.',
+    title: 'Approve the booking',
+    desc: 'Confirm the booking dates and verified driver’s license details in your Owner Portal.',
   },
   {
     num: '04',
-    title: 'Check-out & check-in logs',
-    desc: 'Record pickup and return photos, fuel, odometer, and any fees while tracking fleet utilization KPIs.',
+    title: 'Complete & track earnings',
+    desc: 'Mark trips completed on return and keep track of your rental income in one place.',
   },
 ];
 
 const WHY_CARDS = [
   {
     icon: ShieldCheck,
-    title: 'Encrypted ID Vault (RA 10173)',
-    desc: 'LTO licenses and secondary government IDs are encrypted on our server, never stored in browser cache, and every view is audit-logged.',
-  },
-  {
-    icon: CreditCard,
-    title: 'Gateway-Verified Payments',
-    desc: 'Pay with GCash or card—no booking reaches confirmed without a verified payment webhook and digital receipt.',
-  },
-  {
-    icon: FileCheck2,
-    title: 'Signed Contract & Inspections',
-    desc: 'Every trip requires a timestamped e-signed rental agreement and documented before-and-after photo inspections.',
+    title: 'Verified Driver’s Licenses',
+    desc: 'LTO license numbers and uploaded IDs are reviewed before vehicle handoff.',
   },
   {
     icon: CalendarCheck,
-    title: 'Zero Double-Bookings',
-    desc: 'Atomic availability checks lock overlapping dates on the server, with self-drive or local driver options.',
-  },
-];
-
-const LAUNCH_FAQS = [
-  {
-    q: 'What IDs do I need before picking up a car?',
-    a: 'You need an unexpired LTO driver’s license and one secondary government-issued ID (such as a PhilSys ID, Passport, UMID, or PRC ID). Staff must mark your profile verified before vehicle handover can begin.',
+    title: 'No Double-Bookings',
+    desc: 'Live calendars automatically block reserved and unavailable dates.',
   },
   {
-    q: 'How is my driver’s license and ID photo protected?',
-    a: 'Your uploaded documents are encrypted at rest on our private server vault and comply with the Philippine Data Privacy Act (RA 10173). They are never cached in your browser and are viewed only through expiring signed links, with every access logged.',
+    icon: UserCheck,
+    title: 'Self-Drive or With Driver',
+    desc: 'Drive yourself or add a trusted local driver at an upfront daily rate.',
   },
   {
-    q: 'How do payments and booking confirmations work?',
-    a: 'All rentals are paid through our checkout gateway using GCash or credit/debit card. Your booking moves to confirmed automatically once the payment webhook verifies the charge, and a downloadable receipt is generated right away.',
-  },
-  {
-    q: 'Can I book a car with a local driver instead of self-drive?',
-    a: 'Yes. Supported listings show the daily driver add-on rate right on the vehicle card and details page. Choose "Driver available" in the search bar to filter only vehicles with driver service.',
-  },
-  {
-    q: 'What happens during check-out and return check-in?',
-    a: 'Before keys are handed over, both parties complete the e-signed rental agreement and staff log a check-out inspection with required exterior photos, fuel level, and odometer reading. Return the car at the same fuel level for a smooth check-in.',
-  },
-  {
-    q: 'How do cancellations, refunds, and data deletion work?',
-    a: 'You can cancel pending bookings or request cancellation directly from My bookings. Approved refunds are processed via the payment gateway, and you can delete your account and stored ID files anytime from Profile once active rentals are settled.',
+    icon: FileCheck2,
+    title: 'Everything in One Place',
+    desc: 'Booking updates, pickup hubs, and payment receipts stay neatly organized.',
   },
 ];
 
@@ -166,7 +136,6 @@ export function HomePage({
   const [page, setPage] = useState(1);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [howTab, setHowTab] = useState<'rent' | 'own'>('rent');
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const filterOptions = useMemo(() => {
     const brands = [...new Set(vehicles.map((v) => v.brand))].sort();
@@ -174,38 +143,6 @@ export function HomePage({
     const seats = [...new Set(vehicles.map((v) => v.seats))].sort((a, b) => a - b);
     return { brands, models, seats };
   }, [vehicles]);
-
-  const fleetSummary = useMemo(() => {
-    const availableVehicles = vehicles.filter((v) => v.available === 'Available');
-    const lowestRate =
-      availableVehicles.length > 0
-        ? Math.min(...availableVehicles.map((v) => v.rate))
-        : vehicles.length > 0
-        ? Math.min(...vehicles.map((v) => v.rate))
-        : 0;
-    const activeHubs = new Set(vehicles.map((v) => v.hub)).size;
-    return {
-      totalCount: vehicles.length,
-      availableCount: availableVehicles.length,
-      lowestRate,
-      hubCount: activeHubs > 0 ? activeHubs : METRO_MANILA_HUBS.length,
-    };
-  }, [vehicles]);
-
-  const recentReviews = useMemo(() => {
-    if (feedbacks.length === 0) return [];
-    const vehicleById = new Map(vehicles.map((v) => [v.id, v]));
-    return [...feedbacks]
-      .sort((a, b) => b.date.localeCompare(a.date))
-      .slice(0, 3)
-      .map((f) => {
-        const v = vehicleById.get(f.vehicleId);
-        return {
-          ...f,
-          vehicleLabel: v ? `${v.brand} ${v.model} (${v.year})` : `Vehicle #${f.vehicleId}`,
-        };
-      });
-  }, [feedbacks, vehicles]);
 
   const toggleTrans = (t: TransmissionType) => {
     setSelectedTrans((prev) =>
@@ -228,7 +165,7 @@ export function HomePage({
     const list = vehicles.filter((v) => {
       const textMatch =
         !q ||
-        `${v.brand} ${v.model} ${v.year} ${v.hub} ${v.type}`.toLowerCase().includes(q);
+        `${v.brand} ${v.model} ${v.hub} ${v.type}`.toLowerCase().includes(q);
       const brandMatch = !brandFilter || v.brand === brandFilter;
       const modelMatch = !modelFilter || v.model === modelFilter;
       const seatsMatch = !seatsFilter || String(v.seats) === seatsFilter;
@@ -326,7 +263,7 @@ export function HomePage({
     onNavigate(`/vehicle/${vehicleId}${qs ? `?${qs}` : ''}`);
   };
 
-  const activeSteps = howTab === 'rent' ? RENTER_STEPS : DEALER_STEPS;
+  const activeSteps = howTab === 'rent' ? RENTER_STEPS : OWNER_STEPS;
 
   return (
     <div className="min-h-screen bg-[#F3F4F6] text-[#1C1F26]">
@@ -348,56 +285,25 @@ export function HomePage({
             variant="hero"
           />
 
-          <div className="mt-10 pb-8">
-            <div className="max-w-3xl">
-              <p className="text-xs font-semibold tracking-wide text-[#C4B5FD]">
-                Metro Manila verified pilot fleet
-              </p>
-              <h1 className="font-display mt-3 text-[clamp(2.25rem,4vw,3.5rem)] font-extrabold leading-[1.08] tracking-tight [text-wrap:balance]">
-                <span className="block text-white">Skip the back-and-forth.</span>
-                <span className="block text-[#C4B5FD]">
-                  Book verified cars across Metro Manila.
-                </span>
-              </h1>
-              <p className="mt-4 max-w-2xl text-base leading-relaxed text-[#D0D3E2]">
-                Reserve directly with vetted Metro Manila fleet partners. Check live dates, verify your LTO license securely under RA 10173, pay via GCash or card, and sign your agreement online.
-              </p>
-
-              <div className="mt-5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs font-medium text-[#C5C9DC]">
-                <span>GCash &amp; card gateway</span>
-                <span aria-hidden="true">·</span>
-                <span>Encrypted ID vault (RA 10173)</span>
-                <span aria-hidden="true">·</span>
-                <span>E-signed contract &amp; check-out photos</span>
-              </div>
-
-              <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-white/10 pt-5 text-xs text-[#B8BCCC]">
-                <div>
-                  <span className="font-display text-base font-bold text-white tabular-nums">
-                    {fleetSummary.hubCount}
-                  </span>{' '}
-                  Metro Manila hubs
-                </div>
-                {fleetSummary.totalCount > 0 ? (
-                  <>
-                    <div>
-                      <span className="font-display text-base font-bold text-white tabular-nums">
-                        {fleetSummary.availableCount}
-                      </span>{' '}
-                      of {fleetSummary.totalCount} cars ready
-                    </div>
-                    <div>
-                      From{' '}
-                      <span className="font-display text-base font-bold text-white tabular-nums">
-                        {formatPeso(fleetSummary.lowestRate)}
-                      </span>
-                      /day
-                    </div>
-                  </>
-                ) : (
-                  <div>Self-drive or with local driver</div>
-                )}
-              </div>
+          <div className="mt-12 max-w-3xl pb-10">
+            <p className="text-xs font-semibold tracking-wide text-[#B7B4D4]">
+              Car rentals across Metro Manila
+            </p>
+            <h1 className="font-display mt-3 text-[clamp(2.25rem,4.5vw,3.75rem)] font-extrabold leading-[1.08] tracking-tight [text-wrap:balance]">
+              <span className="block text-white">Skip the back-and-forth.</span>
+              <span className="block text-[#C4B5FD]">
+                Book verified cars across Metro Manila.
+              </span>
+            </h1>
+            <p className="mt-5 max-w-2xl text-base leading-relaxed text-[#D0D3E2]">
+              Book directly with verified car owners. View clear daily rates in Pesos (₱), live date availability, optional driver service, and all your booking details in one place.
+            </p>
+            <div className="mt-6 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium text-[#B8BCCC]">
+              <span>No double-bookings</span>
+              <span aria-hidden="true">·</span>
+              <span>Verified driver&apos;s licenses</span>
+              <span aria-hidden="true">·</span>
+              <span>Self-drive or with driver</span>
             </div>
           </div>
 
@@ -559,7 +465,7 @@ export function HomePage({
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((prev) => !prev)}
-              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D5D8DE] bg-white px-3.5 text-sm font-semibold text-[#1C1F26] whitespace-nowrap shrink-0 lg:hidden cursor-pointer"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-[#D5D8DE] bg-white px-3.5 text-sm font-semibold text-[#1C1F26] lg:hidden"
             >
               <SlidersHorizontal className="h-4 w-4" />
               <span>Filters</span>
@@ -579,7 +485,7 @@ export function HomePage({
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="inline-flex items-center gap-1 text-xs font-medium text-[#6B47E9] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#6B47E9] hover:underline cursor-pointer"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
                 Clear
@@ -703,9 +609,9 @@ export function HomePage({
                 <input
                   id="f-price-range"
                   type="range"
-                  min={1500}
+                  min={1200}
                   max={MAX_PRICE_CEILING}
-                  step={250}
+                  step={100}
                   value={maxPrice}
                   onChange={(e) => {
                     setMaxPrice(Number(e.target.value));
@@ -753,51 +659,43 @@ export function HomePage({
             {vehicles.length === 0 ? (
               <div className="rounded-2xl border border-[#E2E5EC] bg-white p-10 text-center">
                 <p className="font-display text-lg font-bold text-[#1C1F26]">
-                  Metro Manila pilot fleet onboarding in progress
+                  No vehicles listed yet
                 </p>
                 <p className="mx-auto mt-1.5 max-w-md text-sm text-[#5B606B]">
                   {isAdminRole(user?.role)
-                    ? 'Add your dealership vehicles, daily ₱ rates, and pickup hubs in the Owner Portal to publish them here.'
-                    : 'Verified dealer vehicles are being loaded for launch. Create your renter profile early so your LTO license is ready for instant booking.'}
+                    ? 'Start listing your vehicles by adding car details, daily PHP rates, and pickup hubs in the Owner Portal.'
+                    : !user
+                    ? 'Sign up or log in to register a car owner or customer account, list vehicles, and book trips across Metro Manila.'
+                    : 'No vehicles are available right now. Check back soon as car owners add new listings.'}
                 </p>
                 {isAdminRole(user?.role) ? (
                   <button
                     type="button"
                     onClick={() => onNavigate('/admin')}
-                    className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
+                    className="mt-5 inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
                   >
                     <span>Add vehicles in Owner Portal</span>
                     <ArrowRight className="h-4 w-4" />
                   </button>
-                ) : (
+                ) : !user ? (
                   <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                    {!user ? (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('/signup')}
-                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <span>Create renter account</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => onNavigate('/profile')}
-                        className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <span>Verify driver profile</span>
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                    )}
-                    <a
-                      href="mailto:support@velorent.ph?subject=VeloRent%20Fleet%20Inquiry"
-                      className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] whitespace-nowrap shrink-0"
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/signup')}
+                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
                     >
-                      Contact support
-                    </a>
+                      <span>Sign up</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/login')}
+                      className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-5 text-sm font-semibold text-[#1C1F26] hover:border-[#6B47E9] hover:text-[#6B47E9] cursor-pointer"
+                    >
+                      Log in
+                    </button>
                   </div>
-                )}
+                ) : null}
               </div>
             ) : paginatedVehicles.length === 0 ? (
               <div className="rounded-2xl border border-[#E2E5EC] bg-white p-10 text-center">
@@ -807,89 +705,81 @@ export function HomePage({
                 <button
                   type="button"
                   onClick={resetAllFilters}
-                  className="mt-4 inline-flex h-10 items-center rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
+                  className="mt-4 inline-flex h-10 items-center rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white hover:bg-[#5935D6] cursor-pointer"
                 >
                   Clear filters
                 </button>
               </div>
             ) : (
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
-                {paginatedVehicles.map((v, idx) => {
-                  const vReviews = feedbacks.filter((f) => f.vehicleId === v.id);
-                  const liveRating =
-                    vReviews.length > 0
-                      ? vReviews.reduce((s, f) => s + f.rating, 0) / vReviews.length
-                      : v.rating;
-                  const ratingText =
-                    vReviews.length > 0
-                      ? `★ ${liveRating.toFixed(1)} (${vReviews.length})`
-                      : 'New listing';
+                {paginatedVehicles.map((v, idx) => (
+                  <ScrollReveal key={v.id} delay={Math.min(idx * 0.05, 0.25)}>
+                    <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white transition-colors hover:border-[#6B47E9]/40">
+                      <VehicleMedia
+                        src={v.imageUrl}
+                        alt={`${v.brand} ${v.model} (${v.year})`}
+                        brand={v.brand}
+                        model={v.model}
+                        type={v.type}
+                        className="h-44 w-full"
+                      />
 
-                  return (
-                    <ScrollReveal key={v.id} delay={Math.min(idx * 0.05, 0.25)}>
-                      <article className="group flex h-full flex-col overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white transition-colors hover:border-[#6B47E9]/40">
-                        <VehicleMedia
-                          src={v.imageUrl}
-                          alt={`${v.brand} ${v.model} (${v.year})`}
-                          brand={v.brand}
-                          model={v.model}
-                          type={v.type}
-                          className="h-44 w-full"
-                        />
-
-                        <div className="flex flex-1 flex-col p-5">
-                          <div className="flex items-start justify-between gap-3">
-                            <h3 className="font-display text-lg font-bold tracking-tight text-[#1C1F26]">
-                              {v.brand} {v.model}
-                            </h3>
-                            <span
-                              className={`text-xs font-semibold whitespace-nowrap shrink-0 ${
-                                v.available === 'Available'
-                                  ? 'text-[#1E6B34]'
-                                  : 'text-[#B3261E]'
-                              }`}
-                            >
-                              {v.available}
-                            </span>
-                          </div>
-
-                          <p className="mt-1.5 text-xs text-[#5B606B]">
-                            {v.year} · {v.seats} seats · {v.trans} · {v.fuel}
-                          </p>
-
-                          <p className="mt-1 truncate text-xs text-[#7B8190]">
-                            {v.hub} · {ratingText}
-                            {v.withDriverAvailable ? ` · Driver +${formatPeso(v.driverRate)}/day` : ''}
-                          </p>
-
-                          <div className="mt-auto flex items-center justify-between border-t border-[#ECEDF2] pt-4">
-                            <div>
-                              <span className="font-display text-lg font-bold text-[#1C1F26] tabular-nums">
-                                {formatPeso(v.rate)}
-                              </span>
-                              <span className="text-xs text-[#5B606B]"> / day</span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openVehicle(v.id)}
-                              className="inline-flex h-9 items-center rounded-lg border border-[#1C1F26] bg-white px-3.5 text-xs font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:bg-[#6B47E9] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-                            >
-                              View details
-                            </button>
-                          </div>
+                      <div className="flex flex-1 flex-col p-5">
+                        <div className="flex items-start justify-between gap-3">
+                          <h3 className="font-display text-lg font-bold tracking-tight text-[#1C1F26]">
+                            {v.brand} {v.model}
+                          </h3>
+                          <span
+                            className={`text-xs font-semibold whitespace-nowrap ${
+                              v.available === 'Available'
+                                ? 'text-[#1E6B34]'
+                                : 'text-[#B3261E]'
+                            }`}
+                          >
+                            {v.available}
+                          </span>
                         </div>
-                      </article>
-                    </ScrollReveal>
-                  );
-                })}
+
+                        <p className="mt-1.5 text-xs text-[#5B606B]">
+                          {(() => {
+                            const vReviews = feedbacks.filter((f) => f.vehicleId === v.id);
+                            const liveRating =
+                              vReviews.length > 0
+                                ? vReviews.reduce((s, f) => s + f.rating, 0) / vReviews.length
+                                : v.rating;
+                            return `${v.seats} seats · ${v.trans} · ${v.fuel} · ★ ${liveRating.toFixed(1)}`;
+                          })()}
+                        </p>
+
+                        <p className="mt-1 truncate text-xs text-[#7B8190]">{v.hub}</p>
+
+                        <div className="mt-auto flex items-center justify-between border-t border-[#ECEDF2] pt-4">
+                          <div>
+                            <span className="font-display text-lg font-bold text-[#1C1F26] tabular-nums">
+                              {formatPeso(v.rate)}
+                            </span>
+                            <span className="text-xs text-[#5B606B]"> / day</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openVehicle(v.id)}
+                            className="inline-flex h-9 items-center rounded-lg border border-[#1C1F26] bg-white px-3.5 text-xs font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:bg-[#6B47E9] hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            View details
+                          </button>
+                        </div>
+                      </div>
+                    </article>
+                  </ScrollReveal>
+                ))}
               </div>
             )}
 
             {/* Pagination */}
             {totalPages > 1 && (
               <nav
-                aria-label="Vehicle results pages"
-                className="mt-7 flex items-center justify-center gap-2"
+                aria-label="Vehicle catalog pages"
+                className="mt-8 flex items-center justify-center gap-2"
               >
                 <button
                   type="button"
@@ -897,15 +787,14 @@ export function HomePage({
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                   className="h-9 rounded-lg border border-[#D5D8DE] bg-white px-3 text-xs font-semibold text-[#1C1F26] disabled:opacity-40 cursor-pointer"
                 >
-                  Prev
+                  Previous
                 </button>
                 {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((p) => (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setPage(p)}
-                    aria-current={p === currentPage ? 'page' : undefined}
-                    className={`h-9 w-9 rounded-lg text-xs font-semibold tabular-nums cursor-pointer ${
+                    className={`h-9 min-w-9 rounded-lg px-3 text-sm font-semibold tabular-nums transition-colors cursor-pointer ${
                       p === currentPage
                         ? 'bg-[#6B47E9] text-white'
                         : 'border border-[#D5D8DE] bg-white text-[#1C1F26] hover:bg-[#F4F5F7]'
@@ -936,7 +825,7 @@ export function HomePage({
                   How it works
                 </p>
                 <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-[#1C1F26] sm:text-3xl">
-                  Verified booking from check-out to return
+                  A clear journey in four steps
                 </h2>
               </div>
 
@@ -956,7 +845,7 @@ export function HomePage({
                       : 'text-[#5B606B] hover:text-[#1C1F26]'
                   }`}
                 >
-                  For Renters
+                  I Want to Rent a Car
                 </button>
                 <button
                   type="button"
@@ -969,7 +858,7 @@ export function HomePage({
                       : 'text-[#5B606B] hover:text-[#1C1F26]'
                   }`}
                 >
-                  For Partner Dealers
+                  I Own a Vehicle
                 </button>
               </div>
             </div>
@@ -997,41 +886,20 @@ export function HomePage({
             <div className="mt-6 flex flex-col items-start justify-between gap-4 rounded-2xl border border-[#D8CEF9] bg-gradient-to-r from-[#F6F3FF] via-white to-[#F6F3FF] p-6 sm:flex-row sm:items-center">
               <div>
                 <p className="text-xs font-semibold text-[#6B47E9]">
-                  Metro Manila dealer pilot · Invite-only onboarding
+                  For Metro Manila vehicle owners
                 </p>
                 <h3 className="font-display mt-1 text-lg font-bold text-[#1C1F26]">
-                  Operate a rental fleet in Metro Manila? Partner with VeloRent.
+                  Have an idle car in Metro Manila? Turn it into steady income.
                 </h3>
               </div>
-              <div className="flex flex-wrap items-center gap-3 shrink-0">
-                {isAdminRole(user?.role) ? (
-                  <button
-                    type="button"
-                    onClick={() => onNavigate('/admin')}
-                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <span>Open Owner Portal</span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                ) : (
-                  <>
-                    <a
-                      href="mailto:support@velorent.ph?subject=VeloRent%20Partner%20Dealer%20Onboarding"
-                      className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0"
-                    >
-                      <span>Apply as partner dealer</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </a>
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('/login')}
-                      className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-4 text-sm font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:text-[#6B47E9] whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      Staff log in
-                    </button>
-                  </>
-                )}
-              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate(isAdminRole(user?.role) ? '/admin' : '/signup')}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-5 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <span>List your vehicle</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
             </div>
           </ScrollReveal>
         </section>
@@ -1044,7 +912,7 @@ export function HomePage({
                 Why VeloRent
               </p>
               <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-[#1C1F26] sm:text-3xl">
-                Built for safer, documented Metro Manila rentals
+                The smarter, safer rental choice
               </h2>
             </div>
           </ScrollReveal>
@@ -1068,124 +936,6 @@ export function HomePage({
                 </ScrollReveal>
               );
             })}
-          </div>
-        </section>
-
-        {/* VERIFIED TRIP REVIEWS (renders real submitted reviews only) */}
-        {recentReviews.length > 0 && (
-          <section id="reviews" className="mt-24">
-            <ScrollReveal>
-              <div className="max-w-xl">
-                <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">
-                  Verified trip reviews
-                </p>
-                <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-[#1C1F26] sm:text-3xl">
-                  Feedback from completed rentals
-                </h2>
-              </div>
-            </ScrollReveal>
-
-            <div className="mt-7 grid grid-cols-1 gap-5 md:grid-cols-3">
-              {recentReviews.map((rev) => (
-                <article
-                  key={rev.id}
-                  className="flex h-full flex-col rounded-2xl border border-[#E2E5EC] bg-white p-6"
-                >
-                  <div className="flex items-center justify-between gap-2 text-xs text-[#5B606B]">
-                    <span className="inline-flex items-center gap-1 font-semibold text-[#1C1F26]">
-                      <Star className="h-3.5 w-3.5 fill-[#6B47E9] text-[#6B47E9]" />
-                      <span className="tabular-nums">{rev.rating.toFixed(1)}</span>
-                    </span>
-                    <span className="truncate">{rev.vehicleLabel}</span>
-                  </div>
-                  <p className="mt-3 flex-1 text-sm leading-relaxed text-[#4A4F5A]">
-                    &ldquo;{rev.comment}&rdquo;
-                  </p>
-                  <p className="mt-4 border-t border-[#ECEDF2] pt-3 text-xs font-medium text-[#7B8190]">
-                    {rev.userName} · {rev.date.slice(0, 10)}
-                  </p>
-                </article>
-              ))}
-            </div>
-          </section>
-        )}
-
-        {/* FAQ SECTION */}
-        <section id="faq" className="mt-24">
-          <div className="grid grid-cols-1 gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:items-start">
-            <div>
-              <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">
-                Frequently asked questions
-              </p>
-              <h2 className="font-display mt-1 text-2xl font-bold tracking-tight text-[#1C1F26] sm:text-3xl">
-                Clear answers before you book
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-[#5B606B]">
-                Everything you need to know about LTO verification, GCash and card payments, fuel rules, and your privacy rights under RA 10173.
-              </p>
-            </div>
-
-            <div className="divide-y divide-[#ECEDF2] overflow-hidden rounded-2xl border border-[#E2E5EC] bg-white">
-              {LAUNCH_FAQS.map((item, idx) => {
-                const isOpen = openFaqIndex === idx;
-                return (
-                  <div key={item.q}>
-                    <button
-                      type="button"
-                      aria-expanded={isOpen}
-                      onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
-                      className="flex w-full items-center justify-between gap-4 px-6 py-4 text-left transition-colors hover:bg-[#F8F9FB] cursor-pointer"
-                    >
-                      <span className="font-display text-sm font-bold text-[#1C1F26]">
-                        {item.q}
-                      </span>
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-[#5B606B] transition-transform duration-150 ${
-                          isOpen ? 'rotate-180 text-[#6B47E9]' : ''
-                        }`}
-                      />
-                    </button>
-                    {isOpen && (
-                      <div className="px-6 pb-5 text-sm leading-relaxed text-[#5B606B]">
-                        {item.a}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        </section>
-
-        {/* LAUNCH SUPPORT & TRUST BANNER */}
-        <section className="mt-20">
-          <div className="flex flex-col justify-between gap-6 rounded-2xl border border-[#E2E5EC] bg-white p-7 sm:p-9 lg:flex-row lg:items-center">
-            <div className="max-w-2xl">
-              <p className="text-xs font-semibold tracking-wide text-[#6B47E9]">
-                Metro Manila renter &amp; privacy support
-              </p>
-              <h2 className="font-display mt-1.5 text-2xl font-bold tracking-tight text-[#1C1F26]">
-                Need help with verification, pickup, or a booking?
-              </h2>
-              <p className="mt-2 text-sm leading-relaxed text-[#5B606B]">
-                Our pilot operations team and Data Protection Officer assist renters daily from 8:00 AM to 8:00 PM PHT across Makati, BGC, Quezon City, Pasay NAIA, and Ortigas.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <a
-                href="mailto:support@velorent.ph"
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#6B47E9] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#5935D6] whitespace-nowrap shrink-0"
-              >
-                <Mail className="h-4 w-4" />
-                <span>support@velorent.ph</span>
-              </a>
-              <a
-                href="mailto:dpo@velorent.ph"
-                className="inline-flex h-10 items-center rounded-lg border border-[#D5D8DE] bg-white px-4 text-sm font-semibold text-[#1C1F26] transition-colors hover:border-[#6B47E9] hover:text-[#6B47E9] whitespace-nowrap shrink-0"
-              >
-                DPO: dpo@velorent.ph
-              </a>
-            </div>
           </div>
         </section>
       </main>

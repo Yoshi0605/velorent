@@ -1,7 +1,7 @@
 import { resetDatabaseRecords } from '../server/velorentService.ts';
 import {
   parseJsonBody,
-  requireAuthorizedUser,
+  requireAuthenticatedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -14,7 +14,7 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
   }
 
   try {
-    const { user } = await requireAuthorizedUser(req, { allowedRoles: ['staff'] });
+    const { user } = await requireAuthenticatedUser(req, true);
     const body = parseJsonBody(req);
     const scope = body.scope === 'all' ? 'all' : 'bookings';
     const result = await resetDatabaseRecords(user, scope);

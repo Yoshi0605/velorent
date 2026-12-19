@@ -110,40 +110,36 @@ export function PolicyModal({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-[#4A4F5A] space-y-4">
-          <div className="rounded-xl border border-[#D8CEF9] bg-[#F6F3FF] px-3.5 py-2.5 text-xs leading-relaxed text-[#3E2A8C]">
-            <strong>Beta Pilot &amp; Sandbox Preview:</strong> Checkout payments run in test/sandbox mode with no real charges. Please upload sample/test ID images when evaluating the platform.
-          </div>
-
           {currentTab === 'rental' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Applies to all Metro Manila pilot car rentals booked through VeloRent.
+                Applies to all car rentals booked through VeloRent across Metro Manila.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. LTO License &amp; Secondary ID Verification
+                  1. Driver&apos;s License Verification
                 </h3>
                 <p>
-                  Renters must register with an unexpired LTO driver&apos;s license and upload both their license and one secondary government ID. Dealer staff verify your documents before vehicle handover can begin.
+                  Renters must provide accurate personal details and a valid, unexpired LTO driver&apos;s license for self-drive rentals. Car owners may check your license before handing over the keys.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Live Availability &amp; Gateway Confirmation
+                  2. Bookings &amp; Approval
                 </h3>
                 <p>
-                  Selected dates are protected against double-booking on the server. Bookings move to confirmed only after a verified GCash or card payment webhook. Cancelled or declined bookings automatically reopen those dates.
+                  Booking dates are held while the owner reviews your payment and license. Once your payment is verified, the owner can approve your trip. Declined or cancelled bookings reopen the dates for other renters.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. E-Signed Agreement, Check-Out &amp; Return Check-In
+                  3. Pickup, Care &amp; Return
                 </h3>
                 <p>
-                  Every trip requires a timestamped e-signed rental agreement and a documented Check-Out inspection (exterior photos, fuel level, and odometer). Return the vehicle on time at the agreed hub with matching fuel; any RFID tolls, late-return fees, or new damage are logged at Check-In.
+                  Please pick up and return the car on time at the agreed hub in clean, safe condition. Fuel should match the pickup level, and any traffic fines, RFID tolls, or trip damages during self-drive use are covered by the renter.
                 </p>
               </section>
 
@@ -152,7 +148,7 @@ export function PolicyModal({
                   4. Proper Use &amp; Account Rules
                 </h3>
                 <p>
-                  Subleasing, reckless driving, unauthorized out-of-coverage trips, or repeated late returns may result in booking cancellation or account restriction.
+                  Subleasing, reckless driving, unauthorized long-distance trips, or repeated late returns can result in booking cancellation or account restriction.
                 </p>
               </section>
             </>
@@ -161,42 +157,42 @@ export function PolicyModal({
           {showPaymentTerms && currentTab === 'payment' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Guidelines for GCash and card gateway checkout, official receipts, and refunds on VeloRent.
+                Simple guidelines for paying, verifying receipts, and handling refunds on VeloRent.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. Accepted Payment Methods &amp; Sandbox Mode
+                  1. Accepted Payment Methods
                 </h3>
                 <p>
-                  Rentals are paid through our checkout gateway using GCash or credit/debit cards. During Beta Pilot / Sandbox Preview, simulated test webhooks let you complete the full booking flow with zero real charges.
+                  You can pay via GCash/Maya e-wallets, InstaPay/PESONet bank transfer, or card. Make sure your account name and total Peso amount match your booking summary.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Webhook Confirmation &amp; Official Receipts
+                  2. Payment Proof &amp; Owner Check
                 </h3>
                 <p>
-                  Totals are calculated strictly on the server. No booking can reach confirmed status without a signed payment webhook verification, and every verified payment generates a downloadable official receipt.
+                  Enter your reference number and upload a clear receipt screenshot when possible. The car owner verifies your payment before confirming the reservation.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. Cancellations &amp; Refunds
+                  3. Declined Bookings &amp; Refunds
                 </h3>
                 <p>
-                  If a paid booking is cancelled or declined, VeloRent logs a refund record with reference (<span className="font-mono-num">RFND-...</span>) in My bookings and on your receipt. Live gateway refunds are processed manually through the payment gateway dashboard.
+                  If a paid booking or payment is declined, or a cancellation request is approved, VeloRent automatically logs a full refund record with a reference number (<span className="font-mono-num">RFND-...</span>) in My bookings and on your receipt.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  4. Late Fees &amp; Check-In Adjustments
+                  4. Updating Rejected Payment Details
                 </h3>
                 <p>
-                  Any overdue hours, missing fuel, or post-trip damage recorded by dealer staff during Check-In inspection are itemized clearly and settled directly with the partner dealer.
+                  If only your payment proof was rejected (for example, a blurry photo or wrong reference) and your booking is still open, you can submit updated payment details in My bookings.
                 </p>
               </section>
             </>
@@ -205,42 +201,42 @@ export function PolicyModal({
           {currentTab === 'privacy' && (
             <>
               <p className="text-xs text-[#5B606B]">
-                Protected under the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong> · Interim Data Protection Officer: <span className="font-semibold text-[#1C1F26]">dpo@velorent.ph</span>
+                Protected under the <strong>Philippine Data Privacy Act of 2012 (Republic Act No. 10173)</strong>.
               </p>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  1. Details &amp; IDs We Collect
+                  1. Details We Collect
                 </h3>
                 <p>
-                  When you register or verify your driver profile, we collect your name, email, contact number, LTO driver&apos;s license details and image, one secondary government ID, e-signed rental agreements, vehicle inspections, and booking payment records. While in Sandbox Preview, please upload sample/test ID images only.
+                  When you register or book a car, we collect your name, email, contact number, LTO driver&apos;s license number and photo, and your booking and payment details.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  2. Private Encrypted Storage &amp; Access Logging
+                  2. How We Use Your Details
                 </h3>
                 <p>
-                  Uploaded license and government ID images are encrypted at rest on our server vault, never stored in public storage or browser cache, and viewed only through short-lived signed links. Every access by authorized staff or yourself is recorded in an audit log.
+                  We use your information only to verify your license, coordinate car pickups and drivers across Metro Manila hubs, confirm payments, prevent misuse, and keep rental records accurate.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  3. How We Use Your Details
+                  3. Access &amp; Protection
                 </h3>
                 <p>
-                  We use your information strictly to verify driving eligibility before vehicle handover, generate rental agreements, coordinate pickups across Metro Manila hubs, and process verified payments. We never sell personal data.
+                  Your details are shared only with the car owner handling your booking and authorized VeloRent admins. We never sell or share your personal details or license photos with advertisers.
                 </p>
               </section>
 
               <section className="space-y-1">
                 <h3 className="font-display text-sm font-bold text-[#1C1F26]">
-                  4. Delete-on-Request &amp; DPO Contact
+                  4. Your Privacy Rights
                 </h3>
                 <p>
-                  You can update your details or permanently delete your account and stored identity documents anytime from your Profile page once active bookings are settled, or email <span className="font-semibold text-[#1C1F26]">dpo@velorent.ph</span> / <span className="font-semibold text-[#1C1F26]">support@velorent.ph</span>.
+                  You can view and update your profile or license details anytime on your Profile page, or ask the Super Admin to remove your account once all active bookings are finished.
                 </p>
               </section>
             </>

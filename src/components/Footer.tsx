@@ -35,16 +35,6 @@ export function Footer({ onNavigate }: FooterProps) {
             <p className="mt-4 text-xs text-[#858B9F]">
               Makati CBD · BGC Taguig · Quezon City · Pasay NAIA · Ortigas
             </p>
-            <p className="mt-2 text-xs text-[#A3A8BD]">
-              Support:{' '}
-              <a href="mailto:support@velorent.ph" className="text-[#C4B5FD] hover:underline">
-                support@velorent.ph
-              </a>{' '}
-              · DPO:{' '}
-              <a href="mailto:dpo@velorent.ph" className="text-[#C4B5FD] hover:underline">
-                dpo@velorent.ph
-              </a>
-            </p>
           </div>
 
           {/* For Renters */}
@@ -81,15 +71,6 @@ export function Footer({ onNavigate }: FooterProps) {
               <li>
                 <button
                   type="button"
-                  onClick={() => goSection('faq')}
-                  className="hover:text-white transition-colors cursor-pointer"
-                >
-                  FAQ
-                </button>
-              </li>
-              <li>
-                <button
-                  type="button"
                   onClick={() => onNavigate('/bookings')}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
@@ -108,9 +89,9 @@ export function Footer({ onNavigate }: FooterProps) {
             </ul>
           </div>
 
-          {/* For Pilot Dealers */}
+          {/* For Vehicle Owners */}
           <div>
-            <h3 className="font-display text-sm font-bold text-white">For pilot dealers</h3>
+            <h3 className="font-display text-sm font-bold text-white">For vehicle owners</h3>
             <ul className="mt-3.5 space-y-2.5 text-sm text-[#A3A8BD]">
               <li>
                 <button
@@ -122,12 +103,13 @@ export function Footer({ onNavigate }: FooterProps) {
                 </button>
               </li>
               <li>
-                <a
-                  href="mailto:support@velorent.ph?subject=VeloRent%20Partner%20Dealer%20Onboarding"
-                  className="hover:text-white transition-colors"
+                <button
+                  type="button"
+                  onClick={() => goSection('how-it-works')}
+                  className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Partner dealer inquiry
-                </a>
+                  List your vehicle
+                </button>
               </li>
               <li>
                 <button
@@ -144,7 +126,7 @@ export function Footer({ onNavigate }: FooterProps) {
                   onClick={() => onNavigate('/signup')}
                   className="hover:text-white transition-colors cursor-pointer"
                 >
-                  Create renter account
+                  Create account
                 </button>
               </li>
             </ul>
@@ -152,9 +134,7 @@ export function Footer({ onNavigate }: FooterProps) {
         </div>
 
         <div className="mt-10 flex flex-col gap-3 border-t border-[#262938] pt-6 text-xs text-[#858B9F] sm:flex-row sm:items-center sm:justify-between">
-          <p>
-            © {new Date().getFullYear()} VeloRent Metro Manila · Beta Pilot &amp; Sandbox Preview (test payments only — use sample IDs during evaluation).
-          </p>
+          <p>© {new Date().getFullYear()} VeloRent Metro Manila. All rights reserved.</p>
           <div className="flex flex-wrap items-center gap-4">
             <button
               type="button"

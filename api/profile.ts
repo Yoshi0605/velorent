@@ -1,12 +1,7 @@
-import { buildClearSessionCookie } from '../server/auth.ts';
-import {
-  changeUserPassword,
-  deleteOwnAccount,
-  updateUserProfile,
-} from '../server/velorentService.ts';
+import { changeUserPassword, updateUserProfile } from '../server/velorentService.ts';
 import {
   parseJsonBody,
-  requireAuthorizedUser,
+  requireAuthenticatedUser,
   sendErrorResponse,
   type UnifiedReq,
   type UnifiedRes,
@@ -14,9 +9,7 @@ import {
 
 export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise<void> {
   try {
-    const { user } = await requireAuthorizedUser(req, {
-      allowedRoles: ['renter', 'staff'],
-    });
+    const { user } = await requireAuthenticatedUser(req, true);
 
     if (req.method === 'PATCH') {
       const body = parseJsonBody(req);
@@ -27,23 +20,7 @@ export default async function handler(req: UnifiedReq, res: UnifiedRes): Promise
 
     if (req.method === 'POST') {
       const body = parseJsonBody(req);
-      if (body.action === 'delete_account') {
-        const confirmEmail = typeof body.confirmEmail === 'string' ? body.confirmEmail : '';
-        await deleteOwnAccount(user, confirmEmail);
-        res.setHeader('Set-Cookie', buildClearSessionCookie(req));
-        res.status(200).json({ ok: true });
-        return;
-      }
       await changeUserPassword(user.id, body);
-      res.status(200).json({ ok: true });
-      return;
-    }
-
-    if (req.method === 'DELETE') {
-      const body = parseJsonBody(req);
-      const confirmEmail = typeof body.confirmEmail === 'string' ? body.confirmEmail : '';
-      await deleteOwnAccount(user, confirmEmail);
-      res.setHeader('Set-Cookie', buildClearSessionCookie(req));
       res.status(200).json({ ok: true });
       return;
     }
